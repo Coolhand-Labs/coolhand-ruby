@@ -12,8 +12,9 @@ module Coolhand
   # {ExperimentService#expose} and {ExperimentService#ended}; see docs/experiments.md.
   #
   # Events are serialized on the caller's thread into a process-wide buffer, and one {LogQueue} job at a
-  # time drains it, so they are sent off the caller's thread and covered by `Coolhand.flush` and the exit
-  # flush. The buffer is separate from the LogQueue's because one job carries a whole batch.
+  # time drains it, a batch per job, so they are sent off the caller's thread and covered by
+  # `Coolhand.flush` and the exit flush. The buffer is separate from the LogQueue's because one job carries
+  # a whole batch.
   class ExperimentEventService < ApiService
     MAX_EVENTS_PER_BATCH = 500
     # The endpoint rejects registrations and endings past this many in one request.
@@ -23,7 +24,16 @@ module Coolhand
     MAX_BATCH_BYTES = (10 * 1024 * 1024) - 1024
     BATCH_ENVELOPE_BYTES = '{"events":[]}'.bytesize
     RETRY_DELAY = 1
+    # Log delivery's retryable errors, widened by the ambiguous ones (a read timeout, a reset connection)
+    # it won't retry: the server dedupes exposures and endings and upserts registrations, so a resent
+    # batch is safe.
+    NETWORK_ERRORS = [
+      *PostDelivery::RETRYABLE_ERRORS, Net::ReadTimeout, Net::WriteTimeout, Errno::ECONNRESET, Errno::EPIPE,
+      Errno::ETIMEDOUT, Errno::EHOSTUNREACH, Errno::ENETUNREACH, EOFError, OpenSSL::SSL::SSLError
+    ].freeze
+    REGISTERED = "experiment.registered"
     EXPOSURE = "experiment.exposure"
+    ENDED = "experiment.ended"
 
     # `label` names the event in a rejection warning, since the server reports only its index.
     Event = Struct.new(:json, :bytes, :capped, :label)
@@ -114,17 +124,31 @@ module Coolhand
       # True when a drain job must be submitted for the event.
       def schedule(event)
         @mutex.synchronize do
-          forget_queue if @pid != Process.pid
+          forget_inherited_queue
           if @queue.size >= MAX_QUEUED_EVENTS
             warn_full
             next false
           end
 
           @queue << event
-          next false if @draining
-
-          @draining = true
+          claim_drain
         end
+      end
+
+      # Run before every flush, so events a discarded or failed drain left behind are still sent.
+      def resume_drain
+        start = @mutex.synchronize do
+          forget_inherited_queue
+          claim_drain
+        end
+        submit_drain if start
+      end
+
+      # The caller holds the mutex. True when the caller must submit the drain job.
+      def claim_drain
+        return false if @draining || @queue.empty?
+
+        @draining = true
       end
 
       def warn_full
@@ -135,28 +159,43 @@ module Coolhand
         Coolhand.log "⚠️ Experiment event queue is full (#{MAX_QUEUED_EVENTS}); dropping new events until it drains"
       end
 
-      def submit_drain
-        LogQueue.submit(on_abandon: method(:drain_abandoned)) { drain }
-      rescue StandardError
+      def submit_drain(requeue: false)
+        LogQueue.submit(requeue: requeue, on_abandon: method(:drain_abandoned)) { drain }
+      rescue StandardError => e
         drain_abandoned
-        raise
+        Coolhand.log "⚠️ Couldn't schedule sending experiment events: #{e.class}: #{e.message}; they stay queued"
       end
 
-      # Runs until the buffer is empty; only one runs at a time, and events queued meanwhile join it.
-      # Whatever stops it early (an error, a killed worker) leaves the rest for the next event's drain.
+      # On a queue worker, sends one batch and, if events remain, requeues itself behind the log sends
+      # submitted meanwhile, so a long drain can't hold up the lane they share. Run inline (the queue is
+      # off), it sends them all. One drain is queued or running at a time; whatever stops one early (an
+      # error, a discarded job) leaves the rest for the next event's drain or the next flush.
       def drain
-        finished = false
+        settled = false
         sender = new
         while (batch = take_batch)
-          sender.deliver(batch)
+          sender.deliver_batch(batch)
+          next unless LogQueue.worker_thread?
+
+          settled = true
+          return events_left? && submit_drain(requeue: true)
         end
-        finished = true
+        settled = true
       ensure
-        drain_abandoned unless finished
+        drain_abandoned unless settled
       end
 
       def drain_abandoned
         @mutex.synchronize { @draining = false }
+      end
+
+      # True while events remain, keeping the drain claimed; otherwise ends it.
+      def events_left?
+        @mutex.synchronize do
+          next true unless @queue.empty?
+
+          @draining = false
+        end
       end
 
       # In queue order, holding back registrations and endings past the per-request cap for the next
@@ -182,6 +221,10 @@ module Coolhand
       end
 
       # A forked child inherits the parent's events but not the worker that drains them.
+      def forget_inherited_queue
+        forget_queue if @pid != Process.pid
+      end
+
       def forget_queue
         @pid = Process.pid
         @queue = []
@@ -190,6 +233,8 @@ module Coolhand
       end
     end
 
+    LogQueue.before_flush { resume_drain }
+
     def initialize
       super("v2/experiment_events")
     end
@@ -197,7 +242,7 @@ module Coolhand
     # @api private
     # Sends one batch, retrying once on a network error, 429 or 5xx, and logs each rejected event.
     # Never raises.
-    def deliver(batch)
+    def deliver_batch(batch)
       body = "{\"events\":[#{batch.map(&:json).join(',')}]}"
       return log_debug_batch(body) if debug_mode?
       return drop(batch, "an API key is required") unless Coolhand.required_field?(api_key)
@@ -225,10 +270,10 @@ module Coolhand
       end
     end
 
-    # Unlike a log send, any network error is retried: the server dedupes exposures and endings and
-    # upserts registrations, so a resent batch is safe.
     def retryable?(error)
-      !error.is_a?(HttpError) || error.status == 429 || error.status >= 500
+      return error.status == 429 || error.status >= 500 if error.is_a?(HttpError)
+
+      NETWORK_ERRORS.any? { |klass| error.is_a?(klass) }
     end
 
     def events_request(body)

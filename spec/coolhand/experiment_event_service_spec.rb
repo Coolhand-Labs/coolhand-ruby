@@ -170,6 +170,24 @@ RSpec.describe Coolhand::ExperimentEventService do
       expect(posted_events.flatten.map { |event| event["call_id"] }).to eq(Array.new(1200) { |i| "call-#{i}" })
     end
 
+    it "sends one batch per job, so a log submitted during a long drain goes before its later batches" do
+      sent = []
+      stub_request(:post, events_url).to_return do |request|
+        if sent.empty?
+          # From another thread: a submit on the worker itself would run inline.
+          Thread.new { Coolhand::LogQueue.submit { sent << :log } }.join
+        end
+        sent << :events
+        accept_all(request)
+      end
+      release = hold_worker
+      1200.times { |i| service.expose(exposure("call-#{i}")) }
+      release << true
+
+      expect(Coolhand.flush(timeout: 5)).to be true
+      expect(sent).to eq(%i[events log events events])
+    end
+
     it "holds registrations and endings past 50 per request for the next one, in order" do
       release = hold_worker
       40.times { |i| service.register(registration(format("%012x", i))) }
@@ -236,13 +254,30 @@ RSpec.describe Coolhand::ExperimentEventService do
       expect(Coolhand.flush(timeout: 2)).to be true
       expect(posted_events.flatten.map { |event| event["call_id"] }).to eq(%w[call-1 call-2])
     end
+
+    it "sends events whose drain job was dropped from a full lane at the next flush" do
+      stub_const("Coolhand::LogQueue::MAX_QUEUE_SIZE", 1)
+      started = Queue.new
+      release = Queue.new
+      Coolhand::LogQueue.submit do
+        started << true
+        release.pop
+      end
+      started.pop
+      service.expose(exposure("call-1"))
+      Coolhand::LogQueue.submit { nil }
+      release << true
+
+      expect(Coolhand.flush(timeout: 2)).to be false
+      expect(posted_events.flatten.map { |event| event["call_id"] }).to eq(%w[call-1])
+    end
   end
 
   describe "delivery" do
     before { Coolhand.configuration.silent = false }
 
     it "retries once after a 5xx, a 429 or a network error" do
-      [{ status: 503 }, { status: 429 }, Errno::ECONNRESET, Net::ReadTimeout].each do |failure|
+      [{ status: 503 }, { status: 429 }, Errno::ECONNRESET, Net::ReadTimeout, Net::OpenTimeout].each do |failure|
         WebMock.reset!
         stub = stub_request(:post, events_url)
         (failure.is_a?(Hash) ? stub.to_return(failure) : stub.to_raise(failure)).then.to_return { |r| accept_all(r) }
@@ -261,6 +296,16 @@ RSpec.describe Coolhand::ExperimentEventService do
         expect(Coolhand.flush(timeout: 2)).to be false
       end.to output(/Dropped 1 experiment event\(s\): 500 - down/).to_stdout
       expect(a_request(:post, events_url)).to have_been_made.twice
+    end
+
+    it "drops the batch without retrying after an error that isn't a network error" do
+      stub_request(:post, events_url).to_raise(ArgumentError.new("bad argument"))
+
+      output = capture_stdout { service.expose(exposure) }
+
+      expect(output).to match(/Dropped 1 experiment event\(s\): ArgumentError: bad argument/)
+      expect(output).not_to match(/retrying/)
+      expect(a_request(:post, events_url)).to have_been_made.once
     end
 
     it "does not retry any other 4xx" do

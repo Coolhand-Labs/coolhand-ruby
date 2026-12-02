@@ -58,15 +58,12 @@ module Coolhand
       reporter.to_s
     end
 
-    # The caller's own id for the next logged request(s), so feedback can find them by
-    # `create_feedback(client_unique_id:)`. Unlike a workload key, a bad value is dropped rather than
-    # raised: a correlation id must never break the caller's LLM call, and a value the server may
-    # refuse (over-long, control characters) should not put the whole log at risk.
     # Mirrors the server's `DeclaredExperimentTag`, which drops a tag it can't take with a warning.
     MAX_EXPERIMENT_KEY_LENGTH = 255
     MAX_ARM_LENGTH = 100
-    EXPERIMENT_KEY_FORMAT = %r{\A[A-Za-z0-9][A-Za-z0-9_.:#/?!-]*\z}
-    FINGERPRINT_FORMAT = /\A[0-9a-f]{1,64}\z/
+    EXPERIMENT_TAG_FORMAT = %r{\A[A-Za-z0-9][A-Za-z0-9_.:#/?!-]*\z}
+    MAX_FINGERPRINT_LENGTH = 64
+    FINGERPRINT_FORMAT = /\A[0-9a-f]{1,#{MAX_FINGERPRINT_LENGTH}}\z/
     INHERIT = :inherit
     @experiment_warning_mutex = Mutex.new
     @warned_invalid_experiment = false
@@ -77,9 +74,9 @@ module Coolhand
     def experiment_tag(key, arm, fingerprint)
       return INHERIT if key.nil? && arm.nil? && fingerprint.nil?
 
-      if valid_string?(key, MAX_EXPERIMENT_KEY_LENGTH, EXPERIMENT_KEY_FORMAT) &&
-         valid_string?(arm, MAX_ARM_LENGTH, EXPERIMENT_KEY_FORMAT) &&
-         (fingerprint.nil? || valid_string?(fingerprint, 64, FINGERPRINT_FORMAT))
+      if valid_string?(key, MAX_EXPERIMENT_KEY_LENGTH, EXPERIMENT_TAG_FORMAT) &&
+         valid_string?(arm, MAX_ARM_LENGTH, EXPERIMENT_TAG_FORMAT) &&
+         (fingerprint.nil? || valid_string?(fingerprint, MAX_FINGERPRINT_LENGTH, FINGERPRINT_FORMAT))
         return { key: key, arm: arm, fingerprint: fingerprint }.compact.transform_values { |v| v.dup.freeze }.freeze
       end
 
@@ -95,10 +92,14 @@ module Coolhand
 
       Coolhand.log "Ignoring experiment tag: it needs an experiment_key (at most #{MAX_EXPERIMENT_KEY_LENGTH} " \
                    "characters) and an arm (at most #{MAX_ARM_LENGTH}) made of letters, digits and _.:#/?!-, and " \
-                   "an optional fingerprint of 1-64 lowercase hex characters. Later invalid tags are dropped " \
-                   "without a warning."
+                   "an optional fingerprint of 1-#{MAX_FINGERPRINT_LENGTH} lowercase hex characters. Later invalid " \
+                   "tags are dropped without a warning."
     end
 
+    # The caller's own id for the next logged request(s), so feedback can find them by
+    # `create_feedback(client_unique_id:)`. Unlike a workload key, a bad value is dropped rather than
+    # raised: a correlation id must never break the caller's LLM call, and a value the server may
+    # refuse (over-long, control characters) should not put the whole log at risk.
     MAX_CLIENT_UNIQUE_ID_LENGTH = 255
     CLIENT_UNIQUE_ID_FORMAT = /\A[^\p{Cntrl}\p{Cf}]*[^\p{Cntrl}\p{Cf}[:space:]][^\p{Cntrl}\p{Cf}]*\z/
 

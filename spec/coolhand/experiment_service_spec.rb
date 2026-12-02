@@ -2,6 +2,7 @@
 
 require "spec_helper"
 require "webmock/rspec"
+require "socket"
 
 RSpec.describe Coolhand::ExperimentService do
   let(:endpoint) { "https://coolhandlabs.com/api/v2/experiments" }
@@ -249,6 +250,23 @@ RSpec.describe Coolhand::ExperimentService do
       service.experiment_status(key)
     end
 
+    # Over a real socket: WebMock's stubs bypass Net::HTTP's own retry of an idempotent request.
+    it "does not let Net::HTTP retry the read after a timeout, which would double the wait" do
+      server = TCPServer.new("127.0.0.1", 0)
+      connections = Queue.new
+      acceptor = Thread.new { loop { connections << server.accept } }
+      WebMock.allow_net_connect!
+      Coolhand.configuration.base_url = "http://127.0.0.1:#{server.addr[1]}"
+      stub_const("#{described_class}::STATUS_TIMEOUT", 0.2)
+
+      expect { expect(service.experiment_status(key)).to be_nil }.to output(/failed/).to_stdout
+      expect(connections.size).to eq(1)
+    ensure
+      WebMock.disable_net_connect!
+      acceptor&.kill
+      server&.close
+    end
+
     it "is nil for an unknown key, without a warning" do
       stub_request(:get, status_url).to_return(status: 404, body: "{}")
 
@@ -341,6 +359,19 @@ RSpec.describe Coolhand::ExperimentService do
 
       expect(threads.map(&:value)).to all(eq(status_body))
       expect(stub).to have_been_requested.once
+    end
+
+    it "gives a waiter nil once its wait passes, and caches the owner's answer when it settles" do
+      cache = Coolhand::ExperimentStatusCache
+      release = Queue.new
+      owner = Thread.new { cache.fetch(key, wait: 5) { release.pop } }
+      sleep 0.01 until owner.status == "sleep"
+
+      expect(cache.fetch(key, wait: 0.1) { raise "a waiter must not send its own request" }).to be_nil
+
+      release << status_body
+      expect(owner.value).to eq(status_body)
+      expect(cache.fetch(key, wait: 0.1) { raise "the owner's answer should be cached" }).to eq(status_body)
     end
   end
 end

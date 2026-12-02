@@ -177,9 +177,10 @@ module Coolhand
     end
 
     # Creates a new ExperimentService, for experiments (A/B tests). `register`, `expose`, `ended` and
-    # `experiment_status` work with the ingest key and never raise; the list, show, register and update
-    # methods need the private API key. Squishling detects this method, so it exists only because the
-    # server's experiment events endpoint does (see docs/experiments.md).
+    # `experiment_status` work with the ingest key and never raise; `list_experiments`, `get_experiment`,
+    # `get_experiment_by_key`, `register_experiment` and `update_experiment` need the private API key.
+    # Squishling detects this method, so it exists only because the server's experiment events endpoint
+    # does (see docs/experiments.md).
     def experiment_service
       ExperimentService.new
     end

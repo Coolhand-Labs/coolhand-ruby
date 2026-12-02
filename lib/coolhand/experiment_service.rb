@@ -13,8 +13,9 @@ module Coolhand
 
   # Coolhand's experiments (A/B tests). Squishling detects `Coolhand.experiment_service` and calls
   # {#register}, {#expose}, {#ended} and {#experiment_status}, which work with the ingest key and never
-  # raise. The list, show, register and update methods need the client's **private** key and raise like
-  # the other read services. See docs/experiments.md.
+  # raise. {#list_experiments}, {#get_experiment}, {#get_experiment_by_key}, {#register_experiment} and
+  # {#update_experiment} need the client's **private** key and raise like the other read services. See
+  # docs/experiments.md.
   class ExperimentService < ApiService
     include ReadQuery
     include WriteRequests
@@ -72,17 +73,17 @@ module Coolhand
 
     # Queues Squishling's `experiment.registered` payload and returns nil at once. Never raises.
     def register(payload)
-      ExperimentEventService.enqueue("experiment.registered", payload)
+      ExperimentEventService.enqueue(ExperimentEventService::REGISTERED, payload)
     end
 
     # Queues Squishling's `experiment.exposure` payload and returns nil at once. Never raises.
     def expose(payload)
-      ExperimentEventService.enqueue("experiment.exposure", payload)
+      ExperimentEventService.enqueue(ExperimentEventService::EXPOSURE, payload)
     end
 
     # Queues Squishling's `experiment.ended` payload and returns nil at once. Never raises.
     def ended(payload)
-      ExperimentEventService.enqueue("experiment.ended", payload)
+      ExperimentEventService.enqueue(ExperimentEventService::ENDED, payload)
     end
 
     # Whether the experiment, and each fingerprint, should still run: `{ key:, status:, started_at:,
@@ -91,7 +92,10 @@ module Coolhand
     # ingest key (which reads only experiments Squishling reported) or the private key. Cached per key.
     def experiment_status(experiment_key)
       cache_key = [base_url, api_key, experiment_key]
-      ExperimentStatusCache.fetch(cache_key, wait: (STATUS_TIMEOUT * 2) + 1) { fetch_status(experiment_key) }
+      # The first caller's read takes at most a connect, a TLS handshake (Net::HTTP applies
+      # open_timeout to both) and a read, with no automatic retry (see ReadRequests#build_http), so
+      # the callers waiting on it give up a second after it would have.
+      ExperimentStatusCache.fetch(cache_key, wait: (STATUS_TIMEOUT * 3) + 1) { fetch_status(experiment_key) }
     rescue StandardError
       nil
     end

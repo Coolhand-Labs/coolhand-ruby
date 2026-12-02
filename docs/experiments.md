@@ -92,14 +92,14 @@ Coolhand.flush # optional: pending events are also sent at process exit
   `experiment.ended`), or it is dropped with a warning. An event that can't be serialized as JSON is
   dropped with a warning too. Because events are serialized when queued, changing your Hash afterwards
   doesn't change what is sent.
-- Events go out from the same background worker as captured logs, so they are covered by
-  `Coolhand.flush` and sent at process exit. With `config.async_logging = false` they are sent inline.
+- Events go out from the same background worker as captured logs, taking turns with them one request
+  at a time, so they are covered by `Coolhand.flush` and sent at process exit. With `config.async_logging = false` they are sent inline.
 - Events queued while a request is in flight are sent together: up to 500 per request, at most 50 of
   them registrations and endings (the rest wait for the next request, in order), and under the
   server's 10MB body limit.
 - A network error, `429` or `5xx` is retried once, after a second. The server dedupes exposures and
   endings and upserts registrations, so a resent batch is safe. Any other failure drops the batch and is
-  logged, and the next `Coolhand.flush` returns `false`.
+  logged, and (with async logging on) the next `Coolhand.flush` returns `false`.
 - The server answers with one result per event. Each `rejected` one is logged by its type, experiment
   key and `call_id` (exposures) or `fingerprint` (registrations and endings), with the server's errors;
   the rest of the batch is unaffected.
@@ -127,8 +127,8 @@ use_champion = status.nil? || status[:status] != "running"
 where `status` is `running`, `concluded` or `cancelled`, for the experiment and for each fingerprint.
 It works with either key: with the ingest key the server answers only for experiments Squishling
 reported, and with the private key the detail view is narrowed to the same fields. It returns `nil` for
-an unknown key, any error or a timeout, and **never raises**. It waits at most 5 seconds to connect and 5
-for the answer. Each answer is cached per key for 60 seconds (the server's `Cache-Control: max-age`);
+an unknown key, any error or a timeout, and **never raises**. It waits at most 5 seconds each to connect, for
+the TLS handshake and for the answer. Each answer is cached per key for 60 seconds (the server's `Cache-Control: max-age`);
 `nil` for 5 seconds. Concurrent calls for one key share one request.
 
 ## Experiment tags on captured logs

@@ -78,6 +78,9 @@ module Coolhand
       http.open_timeout = [READ_OPEN_TIMEOUT, timeout].min
       http.read_timeout = timeout
       http.write_timeout = READ_WRITE_TIMEOUT
+      # A shortened timeout is a latency bound, which Net::HTTP's automatic retry of a GET after a read
+      # timeout would double.
+      http.max_retries = 0 if timeout < READ_TIMEOUT
       http
     end
 
