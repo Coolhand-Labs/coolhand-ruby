@@ -302,6 +302,28 @@ RSpec.describe Coolhand::DeclaredContext do
       expect(posted.map { |p| p.dig("llm_request_log", "client_unique_id") }).to contain_exactly("abc.1", "abc.2")
     end
 
+    it "sends the experiment tag in declared, even with no workload or template" do
+      Coolhand.with_context(experiment_key: "TicketTriage#call/haiku", arm: "challenger",
+        fingerprint: "3f9a1c2b4d5e") do
+        call_llm
+      end
+
+      expect(posted.fetch(0).dig("llm_request_log", "declared")).to eq(
+        "experiment" => { "key" => "TicketTriage#call/haiku", "arm" => "challenger", "fingerprint" => "3f9a1c2b4d5e" }
+      )
+    end
+
+    it "keeps the experiment tag when logs are sent from the background queue" do
+      Coolhand.configuration.async_logging = true
+
+      Coolhand.with_context(workload: { key: "Parser#call" }, experiment_key: "exp", arm: "champion") { call_llm }
+      Coolhand.with_context(experiment_key: "exp", arm: "challenger") { call_llm }
+      expect(Coolhand.flush(timeout: 2)).to be true
+
+      expect(posted.map { |p| p.dig("llm_request_log", "declared", "experiment") })
+        .to contain_exactly({ "key" => "exp", "arm" => "champion" }, { "key" => "exp", "arm" => "challenger" })
+    end
+
     it "logs warnings the server returns for an ignored declaration" do
       Coolhand.configuration.silent = false
       stub_request(:post, coolhand_url).to_return(
@@ -310,6 +332,110 @@ RSpec.describe Coolhand::DeclaredContext do
 
       expect { Coolhand.with_context(workload: { key: "w" }) { call_llm } }
         .to output(%r{Declared workload/template was ignored: over cap}).to_stdout
+    end
+  end
+
+  describe "experiment tags" do
+    let(:tag) do
+      { experiment_key: "TicketTriage#call/haiku_is_enough", arm: "challenger", fingerprint: "3f9a1c2b4d5e" }
+    end
+
+    before do
+      described_class.instance_variable_set(:@warned_invalid_experiment, false)
+      Coolhand.configuration.silent = false
+    end
+
+    def declared_experiment(**context)
+      Coolhand.with_context(**context) { described_class.current&.fetch(:experiment, nil) }
+    end
+
+    it "takes experiment_key:, arm: and fingerprint: as keywords, the names Squishling detects" do
+      parameters = Coolhand.method(:with_context).parameters
+
+      expect(parameters).to include(%i[key experiment_key], %i[key arm], %i[key fingerprint])
+    end
+
+    it "declares the tag as a frozen unit" do
+      experiment = declared_experiment(**tag)
+
+      expect(experiment).to eq(key: tag[:experiment_key], arm: "challenger", fingerprint: "3f9a1c2b4d5e")
+      expect(experiment).to be_frozen
+    end
+
+    it "treats a nil fingerprint as not given" do
+      expect(declared_experiment(experiment_key: "exp", arm: "a", fingerprint: nil)).to eq(key: "exp", arm: "a")
+    end
+
+    it "accepts every character the server allows, and the longest key and arm" do
+      expect(declared_experiment(experiment_key: "A0_.:#/?!-z", arm: "9b-c")).to eq(key: "A0_.:#/?!-z", arm: "9b-c")
+      expect(declared_experiment(experiment_key: "k" * 255, arm: "a" * 100, fingerprint: "f" * 64))
+        .to eq(key: "k" * 255, arm: "a" * 100, fingerprint: "f" * 64)
+    end
+
+    {
+      "a key without an arm" => { experiment_key: "exp" },
+      "an arm without a key" => { arm: "challenger" },
+      "only a fingerprint" => { fingerprint: "abc" },
+      "a key over 255 characters" => { experiment_key: "k" * 256, arm: "a" },
+      "an arm over 100 characters" => { experiment_key: "exp", arm: "a" * 101 },
+      "a key starting with a symbol" => { experiment_key: "-exp", arm: "a" },
+      "a key with a space" => { experiment_key: "my exp", arm: "a" },
+      "a non-ASCII key" => { experiment_key: "expé", arm: "a" },
+      "a key that isn't a String" => { experiment_key: :exp, arm: "a" },
+      "an uppercase fingerprint" => { experiment_key: "exp", arm: "a", fingerprint: "ABC" },
+      "a fingerprint over 64 characters" => { experiment_key: "exp", arm: "a", fingerprint: "f" * 65 },
+      "an empty fingerprint" => { experiment_key: "exp", arm: "a", fingerprint: "" }
+    }.each do |description, context|
+      it "drops all three for #{description}, without raising" do
+        expect { expect(declared_experiment(**context)).to be_nil }.to output(/Ignoring experiment tag/).to_stdout
+      end
+    end
+
+    it "warns about an invalid tag once per process" do
+      expect do
+        3.times { declared_experiment(experiment_key: "exp") }
+      end.to output(/\A[^\n]*Ignoring experiment tag[^\n]*\n\z/).to_stdout
+    end
+
+    it "still runs the block, with the rest of the declaration, when the tag is invalid" do
+      Coolhand.configuration.silent = true
+
+      Coolhand.with_context(workload: { key: "w" }, experiment_key: "exp") do
+        expect(described_class.current).to eq(workload: { key: "w" })
+      end
+    end
+
+    it "is inherited by an inner block that sets none of the three, even one declaring a new workload" do
+      Coolhand.with_context(**tag) do
+        Coolhand.with_context(workload: { key: "other" }, template: { key: "other/t" }) do
+          expect(described_class.current[:experiment]).to include(arm: "challenger")
+        end
+        expect(declared_experiment(experiment_key: nil, arm: nil, fingerprint: nil)).to include(arm: "challenger")
+      end
+    end
+
+    it "is replaced as a whole by an inner block that sets one" do
+      Coolhand.with_context(**tag) do
+        expect(declared_experiment(experiment_key: "other", arm: "champion")).to eq(key: "other", arm: "champion")
+        expect(described_class.current[:experiment][:fingerprint]).to eq("3f9a1c2b4d5e")
+      end
+    end
+
+    it "is cleared by an inner block with an invalid tag, so its calls don't count toward the outer arm" do
+      Coolhand.configuration.silent = true
+
+      Coolhand.with_context(workload: { key: "w" }, **tag) do
+        Coolhand.with_context(experiment_key: tag[:experiment_key], arm: "bad arm") do
+          expect(described_class.current).to eq(workload: { key: "w" })
+        end
+        expect(described_class.current[:experiment]).to include(arm: "challenger")
+      end
+    end
+
+    it "is snapshotted with the rest of the context, so another thread does not see it" do
+      Coolhand.with_context(**tag) do
+        expect(Thread.new { described_class.current }.value).to be_nil
+      end
     end
   end
 end

@@ -29,6 +29,7 @@ require_relative "coolhand/workload_service"
 require_relative "coolhand/savings_service"
 require_relative "coolhand/help_center_service"
 require_relative "coolhand/log_service"
+require_relative "coolhand/experiment_service"
 require_relative "coolhand/webhook_interceptor"
 # Only when Rails is already loaded; the gem has no Rails dependency.
 require_relative "coolhand/railtie" if defined?(Rails::Railtie)
@@ -100,22 +101,26 @@ module Coolhand
     # `name:` (and `description:` on a workload). `client_unique_id:` is your own id (a non-blank String
     # of at most 255 characters, no control or invisible characters) stamped on the logs captured in the block, so
     # `FeedbackService#create_feedback(client_unique_id:)` can find them; an invalid one is ignored.
-    # See docs/declared_workloads.md.
+    # `experiment_key:` and `arm:` (with an optional `fingerprint:`) tag the logs with the experiment arm
+    # they ran under; an invalid tag is dropped with a warning, never raised. Squishling detects these
+    # three by parameter name, so keep them. See docs/declared_workloads.md.
     #
     # Example:
     #   Coolhand.with_context(reporter: "squishling", workload: { key: "Parser#call" }) { client.chat(...) }
-    def with_context(reporter: nil, workload: nil, template: nil, client_unique_id: nil, &block)
+    def with_context(reporter: nil, workload: nil, template: nil, client_unique_id: nil, experiment_key: nil,
+      arm: nil, fingerprint: nil, &block)
       raise ArgumentError, "Coolhand.with_context requires a block" unless block
 
       DeclaredContext.with(reporter: reporter, workload: workload, template: template,
-        client_unique_id: client_unique_id, &block)
+        client_unique_id: client_unique_id, experiment_key: experiment_key, arm: arm, fingerprint: fingerprint,
+        &block)
     end
 
-    # Blocks until log requests queued by async logging have been sent, or the timeout (in
-    # seconds) elapses. Returns true if everything was sent, false on a timeout or if a log was
-    # not delivered (a send that failed after retrying transient errors, a job that raised, or a
-    # log dropped from a full queue) since the previous flush that drained.
-    # Pending logs are also flushed automatically at process exit.
+    # Blocks until log requests and experiment events queued by async logging have been sent, or the
+    # timeout (in seconds) elapses. Returns true if everything was sent, false on a timeout or if a log
+    # or experiment event was not delivered (a send that failed after retrying transient errors, a job
+    # that raised, or one dropped from a full queue) since the previous flush that drained.
+    # Pending logs and events are also flushed automatically at process exit.
     def flush(timeout: LogQueue::DEFAULT_FLUSH_TIMEOUT)
       LogQueue.flush(timeout)
     end
@@ -169,6 +174,14 @@ module Coolhand
     # {logger_service}, which writes them. Needs the private API key.
     def log_service
       LogService.new
+    end
+
+    # Creates a new ExperimentService, for experiments (A/B tests). `register`, `expose`, `ended` and
+    # `experiment_status` work with the ingest key and never raise; the list, show, register and update
+    # methods need the private API key. Squishling detects this method, so it exists only because the
+    # server's experiment events endpoint does (see docs/experiments.md).
+    def experiment_service
+      ExperimentService.new
     end
 
     # Creates a new HelpCenterService, for reading the Coolhand help center. Needs no API key; a

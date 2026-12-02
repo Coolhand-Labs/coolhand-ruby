@@ -25,6 +25,7 @@ end
 | `workload` | Hash: `id`, `key`, `name`, `description` | Needs an `id` or a `key`. Other keys are ignored. |
 | `template` | Hash: `id`, `key`, `name` | Needs an `id` or a `key`. Other keys are ignored. |
 | `client_unique_id` | String | Your own id for the request, so feedback can find it. See [Linking feedback to a request](#linking-feedback-to-a-request). |
+| `experiment_key`, `arm`, `fingerprint` | Strings | The experiment arm the calls ran under. See [Experiment tags](#experiment-tags). |
 
 - `id` refers to an existing record. `key` is a stable string of your choosing; Coolhand finds or creates the record with that key. On a template, `id` wins over `key`.
 - `name`, `description` and `reporter` are used only when a record is **first created**. Declaring never renames or re-attributes an existing record; use `upsert` for that. A display name that is already taken gets a numeric suffix, and names such as "Unmatched" are reserved.
@@ -36,7 +37,7 @@ end
 
 ### Nesting
 
-Blocks nest. Each field (`reporter`, `workload`, `template`, `client_unique_id`) is taken from the innermost block that sets it, and fields an inner block leaves out are inherited (with the one exception below):
+Blocks nest. Each field (`reporter`, `workload`, `template`, `client_unique_id`, and the experiment tag, see [Experiment tags](#experiment-tags)) is taken from the innermost block that sets it, and fields an inner block leaves out are inherited (with the one exception below):
 
 ```ruby
 Coolhand.with_context(reporter: "my-app", workload: { key: "Parser#call" }) do
@@ -71,6 +72,33 @@ Coolhand.feedback_service.create_feedback(
 - Logs are sent in the background by default, so `create_feedback(client_unique_id:)` waits (up to 5 seconds) for the log with that id to finish sending before it sends the feedback; no `Coolhand.flush` is needed. If that log failed to send (remembered until a log with that id is sent successfully), the feedback is skipped and `create_feedback` returns `nil`. This only covers logs queued in the same process; when feedback is sent from another process, make sure the log was delivered first. Pass `raise_on_error: true` to get an exception instead of `nil` (see [docs/feedback.md](feedback.md#knowing-whether-feedback-was-delivered)).
 - It travels as `llm_request_log.client_unique_id`, not inside `declared`, and it works without a `workload` or `template`.
 - Matching happens on the Coolhand server, so whether the id is honoured depends on the server version. What happens when two logs share an id is also decided by the server.
+
+### Experiment tags
+
+`experiment_key:` and `arm:`, with an optional `fingerprint:`, tag every log captured in the block with
+the experiment arm it ran under. Coolhand uses the tag to score the experiment and to keep a challenger's
+traffic apart from its template's dashboard. See [Experiments](experiments.md).
+
+```ruby
+Coolhand.with_context(experiment_key: "TicketTriage#call/haiku_is_enough", arm: "challenger",
+  fingerprint: "3f9a1c2b4d5e") do
+  client.chat(...) # logged with declared.experiment = { key:, arm:, fingerprint: }
+end
+```
+
+- The three are one unit. `experiment_key` and `arm` go together and `fingerprint` is optional (`nil`
+  counts as not given). Squishling passes `"champion"` or `"challenger"` as the arm; an experiment you
+  registered through the API names its own arms.
+- `experiment_key` is at most 255 characters and `arm` at most 100. Each starts with a letter or digit and
+  is made of ASCII letters, digits and `_.:#/?!-`. `fingerprint` is 1-64 lowercase hex characters.
+- A missing or invalid tag drops all three and is **never raised**: your block still runs and its calls
+  are logged without the tag. The first invalid tag in a process is logged; later ones are dropped
+  without a warning, since apps wrap every call.
+- An inner block that sets a tag replaces the outer one as a whole. One that sets none of the three
+  inherits the outer tag, even when it declares a new workload or template. An inner block with an
+  **invalid** tag clears the outer one, so its calls never count toward the outer arm.
+- The tag travels as `llm_request_log.declared.experiment` and is sent even when no workload or template
+  is declared. Older Coolhand servers ignore it.
 
 ### Threads and background logging
 

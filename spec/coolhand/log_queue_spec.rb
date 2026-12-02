@@ -160,6 +160,18 @@ RSpec.describe Coolhand::LogQueue do
       expect(second_thread).not_to be_nil
       expect(second_thread).not_to eq(first_thread)
     end
+
+    it "calls on_abandon for a job discarded before it ran, and not for one that ran" do
+      release = Queue.new
+      abandoned = []
+      described_class.submit(on_abandon: -> { abandoned << :ran }) { release.pop }
+      described_class.submit(on_abandon: -> { abandoned << :queued }) { nil }
+      wait_until { described_class::LANES[:default].thread&.status == "sleep" }
+
+      described_class.reset!
+
+      expect(abandoned).to eq([:queued])
+    end
   end
 
   describe ".flush" do
