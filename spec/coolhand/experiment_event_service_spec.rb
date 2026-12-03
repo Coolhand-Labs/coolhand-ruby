@@ -94,11 +94,11 @@ RSpec.describe Coolhand::ExperimentEventService do
       expect(posted_events.flatten.map { |event| event["call_id"] }).to eq(["call-2"])
     end
 
-    it "drop an event over the request size limit, with a warning" do
+    it "drop an event over the server's per-event size limit, with a warning" do
       Coolhand.configuration.silent = false
-      stub_const("#{described_class}::MAX_BATCH_BYTES", 400)
+      stub_const("#{described_class}::MAX_EVENT_BYTES", 400)
 
-      expect { service.expose(exposure(facts: { note: "x" * 400 })) }.to output(/larger than the 10MB request limit/)
+      expect { service.expose(exposure(facts: { note: "x" * 400 })) }.to output(/larger than the server's 128KB/)
         .to_stdout
       expect(a_request(:post, events_url)).not_to have_been_made
     end
@@ -273,18 +273,57 @@ RSpec.describe Coolhand::ExperimentEventService do
     end
   end
 
+  describe "inline sends (async logging off)" do
+    it "send only the events queued when the call started, leaving later ones for the next call or flush" do
+      entered = Queue.new
+      release = Queue.new
+      stub_request(:post, events_url).to_return do |request|
+        posted << JSON.parse(request.body)
+        if posted.size == 1
+          entered << true
+          release.pop
+        end
+        accept_all(request)
+      end
+      first = Thread.new { service.expose(exposure("call-1")) }
+      entered.pop
+
+      service.expose(exposure("call-2"))
+      release << true
+
+      expect(first.join(2)).not_to be_nil
+      expect(posted_events.flatten.map { |event| event["call_id"] }).to eq(%w[call-1])
+      expect(Coolhand.flush(timeout: 2)).to be true
+      expect(posted_events.flatten.map { |event| event["call_id"] }).to eq(%w[call-1 call-2])
+    end
+  end
+
   describe "delivery" do
     before { Coolhand.configuration.silent = false }
 
-    it "retries once after a 5xx, a 429 or a network error" do
+    it "retries a queued send once after a 5xx, a 429 or a network error" do
+      Coolhand.configuration.async_logging = true
       [{ status: 503 }, { status: 429 }, Errno::ECONNRESET, Net::ReadTimeout, Net::OpenTimeout].each do |failure|
         WebMock.reset!
         stub = stub_request(:post, events_url)
         (failure.is_a?(Hash) ? stub.to_return(failure) : stub.to_raise(failure)).then.to_return { |r| accept_all(r) }
 
-        expect { service.expose(exposure) }.to output(/retrying/).to_stdout
+        expect do
+          service.expose(exposure)
+          expect(Coolhand.flush(timeout: 2)).to be true
+        end.to output(/retrying/).to_stdout
         expect(a_request(:post, events_url)).to have_been_made.twice
       end
+    end
+
+    it "does not retry an inline send" do
+      stub_request(:post, events_url).to_return(status: 503, body: "down")
+
+      output = capture_stdout { service.expose(exposure) }
+
+      expect(output).to match(/Dropped 1 experiment event\(s\): 503 - down/)
+      expect(output).not_to match(/retrying/)
+      expect(a_request(:post, events_url)).to have_been_made.once
     end
 
     it "drops the batch with an error after the retry also fails, and flush reports it" do

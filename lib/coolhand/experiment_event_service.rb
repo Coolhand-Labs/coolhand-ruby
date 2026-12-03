@@ -20,6 +20,8 @@ module Coolhand
     # The endpoint rejects registrations and endings past this many in one request.
     MAX_REGISTRATIONS_AND_ENDINGS_PER_BATCH = 50
     MAX_QUEUED_EVENTS = 10_000
+    # The server rejects any single event larger than this.
+    MAX_EVENT_BYTES = 128 * 1024
     # The server refuses an ingest-key body over 10MB with a 413; stay a little under it.
     MAX_BATCH_BYTES = (10 * 1024 * 1024) - 1024
     BATCH_ENVELOPE_BYTES = '{"events":[]}'.bytesize
@@ -104,8 +106,8 @@ module Coolhand
         # Serialized now, so a later change to the caller's Hash isn't sent and an event that can't be
         # serialized doesn't sink the batch it would have joined.
         json = JSON.generate(payload)
-        if json.bytesize + BATCH_ENVELOPE_BYTES > MAX_BATCH_BYTES
-          Coolhand.log "⚠️ Dropped an #{type} event: it is larger than the 10MB request limit"
+        if json.bytesize > MAX_EVENT_BYTES
+          Coolhand.log "⚠️ Dropped an #{type} event: it is larger than the server's 128KB event limit"
           return nil
         end
 
@@ -167,22 +169,31 @@ module Coolhand
       end
 
       # On a queue worker, sends one batch and, if events remain, requeues itself behind the log sends
-      # submitted meanwhile, so a long drain can't hold up the lane they share. Run inline (the queue is
-      # off), it sends them all. One drain is queued or running at a time; whatever stops one early (an
-      # error, a discarded job) leaves the rest for the next event's drain or the next flush.
+      # submitted meanwhile, so a long drain can't hold up the lane they share. One drain is queued or
+      # running at a time; whatever stops one early (an error, a discarded job) leaves the rest for the
+      # next event's drain or the next flush.
       def drain
         settled = false
-        sender = new
-        while (batch = take_batch)
-          sender.deliver_batch(batch)
-          next unless LogQueue.worker_thread?
-
-          settled = true
-          return events_left? && submit_drain(requeue: true)
+        if LogQueue.worker_thread?
+          batch = take_batch
+          new.deliver_batch(batch) if batch
+        else
+          drain_inline
         end
         settled = true
+        submit_drain(requeue: true) if batch && events_left?
       ensure
         drain_abandoned unless settled
+      end
+
+      # Run on the caller's thread (the queue is off), sends only as many events as were queued when it
+      # started, so other threads that keep queuing meanwhile can't hold the caller's thread indefinitely.
+      def drain_inline
+        budget = @mutex.synchronize { @queue.size }
+        while (batch = take_batch(more: budget.positive?))
+          new.deliver_batch(batch)
+          budget -= batch.size
+        end
       end
 
       def drain_abandoned
@@ -199,10 +210,10 @@ module Coolhand
       end
 
       # In queue order, holding back registrations and endings past the per-request cap for the next
-      # request. Nil, and the drain over, once the buffer is empty.
-      def take_batch
+      # request. Nil, and the drain over, once the buffer is empty or the caller wants no `more`.
+      def take_batch(more: true)
         @mutex.synchronize do
-          if @queue.empty?
+          if !more || @queue.empty?
             @draining = false
             next nil
           end
@@ -240,8 +251,8 @@ module Coolhand
     end
 
     # @api private
-    # Sends one batch, retrying once on a network error, 429 or 5xx, and logs each rejected event.
-    # Never raises.
+    # Sends one batch, retrying a queued send once on a network error, 429 or 5xx, and logs each
+    # rejected event. Never raises.
     def deliver_batch(batch)
       body = "{\"events\":[#{batch.map(&:json).join(',')}]}"
       return log_debug_batch(body) if debug_mode?
@@ -261,7 +272,7 @@ module Coolhand
       begin
         post_once(*events_request(body))
       rescue StandardError => e
-        raise if retried || !retryable?(e)
+        raise if retried || !LogQueue.worker_thread? || !retryable?(e)
 
         retried = true
         log "⚠️ Experiment events request failed (#{e.message}); retrying in #{RETRY_DELAY}s"
