@@ -25,5 +25,7 @@ RSpec.configure do |config|
 
   config.after(:each) do
     Coolhand::LogQueue.reset!
+    Coolhand::ExperimentEventService.reset!
+    Coolhand::ExperimentStatusCache.reset!
   end
 end

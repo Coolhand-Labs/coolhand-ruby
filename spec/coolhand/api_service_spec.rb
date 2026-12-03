@@ -31,6 +31,12 @@ RSpec.describe Coolhand::ApiService do
 
       expect([http.open_timeout, http.read_timeout, http.write_timeout]).to eq([5, 60, 5])
     end
+
+    it "takes a shorter timeout for both the connect and the answer" do
+      http = described_class.new.send(:build_http, URI("https://coolhandlabs.com/api/v2/savings"), 2)
+
+      expect([http.open_timeout, http.read_timeout, http.write_timeout]).to eq([2, 2, 5])
+    end
   end
 
   describe "custom base_url" do

@@ -24,18 +24,19 @@ module Coolhand
 
     protected
 
-    def get_json(url, noun)
-      body, = get_json_with_headers(url, noun)
+    # `timeout` bounds the connect and the wait for the answer, each.
+    def get_json(url, noun, timeout: READ_TIMEOUT)
+      body, = get_json_with_headers(url, noun, timeout: timeout)
       body
     end
 
     # Also returns the response, for endpoints that carry pagination in headers rather than the body.
-    def get_json_with_headers(url, noun)
+    def get_json_with_headers(url, noun, timeout: READ_TIMEOUT)
       if api_key_required? && !Coolhand.required_field?(api_key)
         raise Error, "#{noun} request failed: an API key is required"
       end
 
-      response = perform_get(url, noun)
+      response = perform_get(url, noun, timeout)
 
       raise_http_error(response, noun) unless response.is_a?(Net::HTTPSuccess)
 
@@ -55,9 +56,9 @@ module Coolhand
 
     private
 
-    def perform_get(url, noun)
+    def perform_get(url, noun, timeout)
       uri = url.is_a?(URI::Generic) ? url : URI.parse(url.to_s)
-      http = build_http(uri)
+      http = build_http(uri, timeout)
 
       request = Net::HTTP::Get.new(uri.request_uri)
       headers = { "Accept" => "application/json" }
@@ -71,12 +72,15 @@ module Coolhand
       raise Error, "#{noun} request failed: #{e.message}"
     end
 
-    def build_http(uri)
+    def build_http(uri, timeout = READ_TIMEOUT)
       http = Net::HTTP.new(uri.host, uri.port)
       http.use_ssl = (uri.scheme == "https")
-      http.open_timeout = READ_OPEN_TIMEOUT
-      http.read_timeout = READ_TIMEOUT
+      http.open_timeout = [READ_OPEN_TIMEOUT, timeout].min
+      http.read_timeout = timeout
       http.write_timeout = READ_WRITE_TIMEOUT
+      # A shortened timeout is a latency bound, which Net::HTTP's automatic retry of a GET after a read
+      # timeout would double.
+      http.max_retries = 0 if timeout < READ_TIMEOUT
       http
     end
 

@@ -199,6 +199,25 @@ end
 
 For nesting rules, class-level declarations, Rails jobs and controllers, upserts, and public-key limits, see [Declared Workloads →](docs/declared_workloads.md).
 
+## Experiments (A/B Tests)
+
+Register, read and end A/B tests with your private API key, and tag captured calls with the arm they ran under:
+
+```ruby
+experiments = Coolhand.experiment_service
+experiment = experiments.register_experiment(
+  key: 'checkout-copy', name: 'Shorter checkout copy', evaluate_at: Time.utc(2026, 12, 21),
+  arms: [{ key: 'control', role: 'champion' }, { key: 'short', role: 'challenger' }]
+)
+experiments.update_experiment(experiment[:id], status: 'concluded')
+
+Coolhand.with_context(experiment_key: 'checkout-copy', arm: 'short') do
+  client.chat(...) # captured with the experiment tag
+end
+```
+
+The same service carries [Squishling](https://github.com/Coolhand-Labs/squishling)'s experiment reports (`register`, `expose`, `ended`) and `experiment_status`, which work with the public key and never raise. See [Experiments →](docs/experiments.md).
+
 ## Rails Integration
 
 ### Configuration
@@ -533,7 +552,7 @@ The monitor handles errors gracefully:
 - Failed API logging attempts are logged to console but don't interrupt your application
 - Invalid API keys will be reported but won't crash your app
 - Network issues are handled with appropriate error messages
-- The read methods (`search_templates`, `get_template`, `list_step_templates`, `get_step_template`, `search_workloads`, `get_realized_savings`, `search_logs`, `get_log`, `failure_summary`, `search_help_articles`, `get_help_article`, `list_help_categories`), the feedback-link methods and the `upsert` methods are the exception — they raise `Coolhand::Error` (`Coolhand::HttpError` for non-2xx responses); see [Reading Templates →](docs/template-search.md), [Reading Step Templates →](docs/step-templates.md), [Reading Workloads →](docs/workload-search.md), [Reading Realized Savings →](docs/savings.md), [Reading Logs →](docs/log-search.md), [Linking Feedback →](docs/feedback-links.md) and [Declared Workloads →](docs/declared_workloads.md)
+- The read methods (`search_templates`, `get_template`, `list_step_templates`, `get_step_template`, `search_workloads`, `get_realized_savings`, `search_logs`, `get_log`, `failure_summary`, `search_help_articles`, `get_help_article`, `list_help_categories`, `list_experiments`, `get_experiment`, `get_experiment_by_key`), the feedback-link methods, `register_experiment`, `update_experiment` and the `upsert` methods are the exception — they raise `Coolhand::Error` (`Coolhand::HttpError` for non-2xx responses); see [Reading Templates →](docs/template-search.md), [Reading Step Templates →](docs/step-templates.md), [Reading Workloads →](docs/workload-search.md), [Reading Realized Savings →](docs/savings.md), [Reading Logs →](docs/log-search.md), [Linking Feedback →](docs/feedback-links.md), [Declared Workloads →](docs/declared_workloads.md) and [Experiments →](docs/experiments.md)
 
 ## Documentation
 
@@ -547,6 +566,7 @@ The monitor handles errors gracefully:
 - **[Reading the Help Center](docs/help-center.md)** — Search and read Coolhand's help center articles and list its sections, with no API key required
 - **[Linking Feedback](docs/feedback-links.md)** — Link feedback to an optimization as evidence, singly or in bulk, using the private API key
 - **[Declared Workloads](docs/declared_workloads.md)** — Declare the workload and template of captured LLM calls with `Coolhand.with_context`, and create or rename them with `upsert`
+- **[Experiments](docs/experiments.md)** — Register, read and end A/B tests, report Squishling's experiments, check whether one should still run, and tag captured calls with their arm
 - **[Anthropic Integration](docs/anthropic.md)** — Official and community Anthropic Ruby gems, streaming, using both gems, and troubleshooting
 - **[ElevenLabs Integration](docs/elevenlabs.md)** — Webhook capture, feedback submission, and Rails integration
 - **[OpenAI Batch Webhook Handler](docs/openai.md)** — Handle OpenAI batch job completion events via webhook interception

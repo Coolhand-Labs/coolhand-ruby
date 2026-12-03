@@ -79,6 +79,22 @@ module Coolhand
       end
     end
 
+    # A job whose submitter must learn that it was discarded before it ran (queue full, reset).
+    class AbandonableJob
+      def initialize(job, on_abandon)
+        @job = job
+        @on_abandon = on_abandon
+      end
+
+      def call
+        @job.call
+      end
+
+      def abandon
+        @on_abandon.call
+      end
+    end
+
     # The pending deliveries, keyed by client_unique_id (several logs may share an id), plus the
     # most recent ids whose last send failed, so feedback arriving after the fact still sees it.
     class Deliveries
@@ -275,16 +291,21 @@ module Coolhand
     @failure_mutex = Mutex.new
     @failures = 0
     @failures_pid = Process.pid
+    @before_flush = []
 
     class << self
       # Queues the job on a background lane, or runs it inline (see the module comment). With a
       # `client_unique_id`, the job's outcome is tracked for {await_delivery}: it counts as delivered
-      # when the block returns a non-nil value, and as failed when it returns nil or raises.
-      def submit(lane: :default, client_unique_id: nil, &job)
-        return yield unless async?
+      # when the block returns a non-nil value, and as failed when it returns nil or raises. `on_abandon`
+      # is called if the queued job is discarded before it runs. `requeue: true` lets a job running on a
+      # worker queue its continuation at the back of the lane, behind the jobs submitted meanwhile, instead
+      # of running it inline.
+      def submit(lane: :default, client_unique_id: nil, on_abandon: nil, requeue: false, &job)
+        return yield unless async? || (requeue && worker_thread?)
 
         register_at_exit
         job = DELIVERIES.track(client_unique_id, job) if client_unique_id
+        job = AbandonableJob.new(job, on_abandon) if on_abandon
         enqueue_or_abandon(LANES.fetch(lane), job)
         nil
       end
@@ -309,8 +330,15 @@ module Coolhand
       # flush; false means a timeout or a lost log. A job that finished is not a job that delivered.
       def flush(timeout = DEFAULT_FLUSH_TIMEOUT)
         deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
+        @before_flush.each(&:call)
         drained = LANES.values.map { |lane| lane.flush(deadline) }.all?
         drained && take_failures.zero?
+      end
+
+      # Runs the hook at the start of every flush, the exit flush included, so work buffered outside the
+      # lanes can be queued before the wait. The hook must not raise.
+      def before_flush(&hook)
+        @before_flush << hook
       end
 
       # Called by a worker's send that gave up, so `flush` can report it.
@@ -334,6 +362,17 @@ module Coolhand
 
         condition.wait(mutex, remaining)
         true
+      end
+
+      # Registers the exit flush, once per process. Also called by buffers outside the lanes, whose
+      # events an inline drain can leave for a later flush.
+      def register_at_exit
+        @at_exit_mutex.synchronize do
+          return if @at_exit_registered
+
+          @at_exit_registered = true
+          at_exit { flush }
+        end
       end
 
       # Testing-only: discard queued work and stop the workers.
@@ -370,15 +409,6 @@ module Coolhand
 
       def async?
         Coolhand.configuration.async_logging && !Coolhand.configuration.debug_mode && !worker_thread?
-      end
-
-      def register_at_exit
-        @at_exit_mutex.synchronize do
-          return if @at_exit_registered
-
-          @at_exit_registered = true
-          at_exit { flush }
-        end
       end
     end
   end

@@ -66,6 +66,22 @@ RSpec.describe Coolhand::LogQueue do
       expect(inner_ran_on).to eq(outer_thread)
     end
 
+    it "queues a worker's requeued job behind the jobs submitted meanwhile" do
+      ran = []
+      release = Queue.new
+
+      described_class.submit do
+        release.pop
+        ran << :first
+        described_class.submit(requeue: true) { ran << :continuation }
+      end
+      described_class.submit { ran << :queued_meanwhile }
+      release << true
+
+      expect(described_class.flush(2)).to be true
+      expect(ran).to eq(%i[first queued_meanwhile continuation])
+    end
+
     it "keeps working after a job raises" do
       allow(Coolhand).to receive(:log)
       ran = false
@@ -159,6 +175,18 @@ RSpec.describe Coolhand::LogQueue do
 
       expect(second_thread).not_to be_nil
       expect(second_thread).not_to eq(first_thread)
+    end
+
+    it "calls on_abandon for a job discarded before it ran, and not for one that ran" do
+      release = Queue.new
+      abandoned = []
+      described_class.submit(on_abandon: -> { abandoned << :ran }) { release.pop }
+      described_class.submit(on_abandon: -> { abandoned << :queued }) { nil }
+      wait_until { described_class::LANES[:default].thread&.status == "sleep" }
+
+      described_class.reset!
+
+      expect(abandoned).to eq([:queued])
     end
   end
 

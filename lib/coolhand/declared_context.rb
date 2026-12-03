@@ -28,16 +28,22 @@ module Coolhand
     # key by key: `{ id: x }` merged with `{ key: y }` would declare both, and the server prefers `id`.
     # A template belongs to a workload, so a block that declares a workload without a template does
     # not inherit the outer one; it would pair the new workload with a template from another.
-    def with(reporter: nil, workload: nil, template: nil, client_unique_id: nil)
+    # The experiment tag is replaced as a whole too, and an invalid one clears the outer tag rather than
+    # letting the block's calls count toward the outer arm.
+    def with(reporter: nil, workload: nil, template: nil, client_unique_id: nil, experiment_key: nil, arm: nil,
+      fingerprint: nil)
       previous = current
+      experiment = experiment_tag(experiment_key, arm, fingerprint)
       declared = {
         reporter: normalize_reporter(reporter),
         workload: normalize_part(:workload, workload, WORKLOAD_FIELDS),
         template: normalize_part(:template, template, TEMPLATE_FIELDS),
-        client_unique_id: normalize_client_unique_id(client_unique_id)
+        client_unique_id: normalize_client_unique_id(client_unique_id),
+        experiment: (experiment unless experiment == INHERIT)
       }.compact
       inherited = previous || {}
       inherited = inherited.except(:template) if declared.key?(:workload) && !declared.key?(:template)
+      inherited = inherited.except(:experiment) unless experiment == INHERIT
       merged = inherited.merge(declared)
       ensure_template_has_workload!(merged)
       Thread.current[THREAD_KEY] = merged.empty? ? nil : merged.freeze
@@ -50,6 +56,44 @@ module Coolhand
       return nil if reporter.nil?
 
       reporter.to_s
+    end
+
+    # Mirrors the server's `DeclaredExperimentTag`, which drops a tag it can't take with a warning.
+    MAX_EXPERIMENT_KEY_LENGTH = 255
+    MAX_ARM_LENGTH = 100
+    EXPERIMENT_TAG_FORMAT = %r{\A[A-Za-z0-9][A-Za-z0-9_.:#/?!-]*\z}
+    MAX_FINGERPRINT_LENGTH = 64
+    FINGERPRINT_FORMAT = /\A[0-9a-f]{1,#{MAX_FINGERPRINT_LENGTH}}\z/
+    INHERIT = :inherit
+    @experiment_warning_mutex = Mutex.new
+    @warned_invalid_experiment = false
+
+    # `{ key:, arm:, fingerprint: }` (fingerprint only when given), INHERIT when none of the three is
+    # given, or nil for an invalid tag. A bad tag never raises: it must not break the caller's LLM
+    # call, and the warning is written once per process because apps wrap every call.
+    def experiment_tag(key, arm, fingerprint)
+      return INHERIT if key.nil? && arm.nil? && fingerprint.nil?
+
+      if valid_string?(key, MAX_EXPERIMENT_KEY_LENGTH, EXPERIMENT_TAG_FORMAT) &&
+         valid_string?(arm, MAX_ARM_LENGTH, EXPERIMENT_TAG_FORMAT) &&
+         (fingerprint.nil? || valid_string?(fingerprint, MAX_FINGERPRINT_LENGTH, FINGERPRINT_FORMAT))
+        return { key: key, arm: arm, fingerprint: fingerprint }.compact.transform_values { |v| v.dup.freeze }.freeze
+      end
+
+      warn_invalid_experiment
+      nil
+    end
+
+    def warn_invalid_experiment
+      first = @experiment_warning_mutex.synchronize do
+        !@warned_invalid_experiment && (@warned_invalid_experiment = true)
+      end
+      return unless first
+
+      Coolhand.log "Ignoring experiment tag: it needs an experiment_key (at most #{MAX_EXPERIMENT_KEY_LENGTH} " \
+                   "characters) and an arm (at most #{MAX_ARM_LENGTH}) made of letters, digits and _.:#/?!-, and " \
+                   "an optional fingerprint of 1-#{MAX_FINGERPRINT_LENGTH} lowercase hex characters. Later invalid " \
+                   "tags are dropped without a warning."
     end
 
     # The caller's own id for the next logged request(s), so feedback can find them by
