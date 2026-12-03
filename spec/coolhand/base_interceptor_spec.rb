@@ -154,6 +154,30 @@ RSpec.describe Coolhand::BaseInterceptor do
       expect(sanitized["Content-Type"]).to eq("application/json")
     end
 
+    it "scrubs a credential that follows a semicolon inside a header URL" do
+      sanitized = described_class.sanitize_headers("Location" => "https://h.example/cb?state=1;access_token=SECRET")
+
+      expect(sanitized["Location"]).not_to include("SECRET")
+    end
+
+    it "redacts header names the query-param list already covered (sig, pwd, sas, dpop)" do
+      sanitized = described_class.sanitize_headers(
+        "X-Sig" => "s1", "X-Pwd" => "s2", "X-Ms-Blob-Sas" => "s3", "Dpop" => "s4", "X-Request-Id" => "r1"
+      )
+
+      expect(sanitized).to eq("X-Sig" => "[REDACTED]", "X-Pwd" => "[REDACTED]", "X-Ms-Blob-Sas" => "[REDACTED]",
+        "Dpop" => "[REDACTED]", "X-Request-Id" => "r1")
+    end
+
+    it "does not raise on a header value that is not valid UTF-8" do
+      value = (+"https://h.example/?api_key=SECRET\xFF").force_encoding("UTF-8")
+
+      sanitized = described_class.sanitize_headers("X-Forwarded-For-Url" => value, "Authorization" => value)
+
+      expect(sanitized["X-Forwarded-For-Url"]).not_to include("SECRET")
+      expect(sanitized["Authorization"]).to eq("[REDACTED]")
+    end
+
     it "fails closed on a header URL that does not parse, dropping its userinfo and query" do
       sanitized = described_class.sanitize_headers(
         "Location" => "https://user:pw@bad[host.example/a?token=zzz",

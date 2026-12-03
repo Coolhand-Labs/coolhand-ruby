@@ -11,7 +11,8 @@ module Coolhand
     # (cookie, set-cookie), and future/unknown providers using a
     # similarly-named header. Shared with LoggerService so the two logging
     # paths (interceptor + webhook forwarding) stay consistent.
-    SENSITIVE_HEADER_PATTERN = /key|token|secret|signature|auth|passw|credential|bearer|jwt|session|cookie/i
+    SENSITIVE_HEADER_PATTERN =
+      /key|token|secret|signature|auth|passw|pwd|credential|bearer|jwt|session|cookie|sas|dpop|sig/i
 
     # Rate-limit telemetry headers (OpenAI `x-ratelimit-remaining-tokens`, Anthropic
     # `anthropic-ratelimit-input-tokens-reset`, ...) contain the word "token" but carry counts and
@@ -75,6 +76,8 @@ module Coolhand
 
     # The value to log for one header: redacted by name, or with credentials scrubbed out of a URL it holds.
     def sanitize_header_value(key_down, value)
+      # Net::HTTP sends a header value of any bytes; the regex checks below raise on an invalid one.
+      value = value.scrub unless value.valid_encoding?
       if key_down == "authorization"
         # Keep only the scheme: nothing after "Bearer " survives, whatever the value contains.
         value.to_s.match?(/\ABearer\s+/i) ? "Bearer [REDACTED]" : "[REDACTED]"
@@ -99,8 +102,8 @@ module Coolhand
     end
 
     # An absolute URL inside a header value (stops at whitespace and the delimiters that separate
-    # URLs in Link and similar headers).
-    HEADER_URL_PATTERN = %r{[a-z][a-z0-9+.-]*://[^\s<>",;]+}i
+    # URLs in Link and similar headers). A `;` does not end it: it can separate query parameters.
+    HEADER_URL_PATTERN = %r{[a-z][a-z0-9+.-]*://[^\s<>",]+}i
 
     # Matches query param *names* that signal sensitive content, the same way
     # SENSITIVE_HEADER_PATTERN does for headers — covers exact params this

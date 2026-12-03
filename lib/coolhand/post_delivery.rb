@@ -106,10 +106,11 @@ module Coolhand
       parse_success_body(response.body)
     end
 
-    # The server already accepted the request, so a blank, non-JSON or `null` 2xx body (a 204, say) is
+    # The server already accepted the request, so a blank, non-JSON, `null` or non-object 2xx body (a 204, say) is
     # still a delivery: reporting it as a failure would make a retrying caller store it twice.
     def parse_success_body(body)
-      JSON.parse(body.to_s, symbolize_names: true) || {}
+      parsed = JSON.parse(body.to_s, symbolize_names: true)
+      parsed.is_a?(Hash) ? parsed : {}
     rescue JSON::ParserError
       {}
     end
