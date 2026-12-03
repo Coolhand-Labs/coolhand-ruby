@@ -116,15 +116,13 @@ module Coolhand
 
       def label(type, payload)
         field = type == EXPOSURE ? :call_id : :fingerprint
-        "#{type} for #{fetch(payload, :experiment_key).to_s.inspect} (#{field} #{fetch(payload, field)})"
-      end
-
-      def fetch(payload, field)
-        payload.key?(field) ? payload[field] : payload[field.to_s]
+        key, id = [:experiment_key, field].map { |name| payload.key?(name) ? payload[name] : payload[name.to_s] }
+        "#{type} for #{key.to_s.inspect} (#{field} #{id})"
       end
 
       # True when a drain job must be submitted for the event.
       def schedule(event)
+        LogQueue.register_at_exit
         @mutex.synchronize do
           forget_inherited_queue
           if @queue.size >= MAX_QUEUED_EVENTS

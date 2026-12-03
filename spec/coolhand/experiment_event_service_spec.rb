@@ -274,6 +274,14 @@ RSpec.describe Coolhand::ExperimentEventService do
   end
 
   describe "inline sends (async logging off)" do
+    it "register the exit flush, which sends any event an inline drain left behind" do
+      allow(Coolhand::LogQueue).to receive(:register_at_exit)
+
+      service.expose(exposure)
+
+      expect(Coolhand::LogQueue).to have_received(:register_at_exit)
+    end
+
     it "send only the events queued when the call started, leaving later ones for the next call or flush" do
       entered = Queue.new
       release = Queue.new

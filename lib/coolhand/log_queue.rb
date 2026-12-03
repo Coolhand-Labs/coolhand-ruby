@@ -364,6 +364,17 @@ module Coolhand
         true
       end
 
+      # Registers the exit flush, once per process. Also called by buffers outside the lanes, whose
+      # events an inline drain can leave for a later flush.
+      def register_at_exit
+        @at_exit_mutex.synchronize do
+          return if @at_exit_registered
+
+          @at_exit_registered = true
+          at_exit { flush }
+        end
+      end
+
       # Testing-only: discard queued work and stop the workers.
       def reset!
         LANES.each_value(&:reset!)
@@ -398,15 +409,6 @@ module Coolhand
 
       def async?
         Coolhand.configuration.async_logging && !Coolhand.configuration.debug_mode && !worker_thread?
-      end
-
-      def register_at_exit
-        @at_exit_mutex.synchronize do
-          return if @at_exit_registered
-
-          @at_exit_registered = true
-          at_exit { flush }
-        end
       end
     end
   end

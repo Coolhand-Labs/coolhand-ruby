@@ -71,20 +71,20 @@ module Coolhand
       request_json(:patch, url, ERROR_NOUN, body: { experiment: experiment })
     end
 
-    # Queues Squishling's `experiment.registered` payload and returns nil; it is sent in the background,
-    # or before returning when async logging is off. Never raises.
+    # Queues Squishling's `experiment.registered` payload and returns nil. Never raises. See
+    # docs/experiments.md for when it is sent.
     def register(payload)
       ExperimentEventService.enqueue(ExperimentEventService::REGISTERED, payload)
     end
 
-    # Queues Squishling's `experiment.exposure` payload and returns nil; it is sent in the background,
-    # or before returning when async logging is off. Never raises.
+    # Queues Squishling's `experiment.exposure` payload and returns nil. Never raises. See
+    # docs/experiments.md for when it is sent.
     def expose(payload)
       ExperimentEventService.enqueue(ExperimentEventService::EXPOSURE, payload)
     end
 
-    # Queues Squishling's `experiment.ended` payload and returns nil; it is sent in the background,
-    # or before returning when async logging is off. Never raises.
+    # Queues Squishling's `experiment.ended` payload and returns nil. Never raises. See
+    # docs/experiments.md for when it is sent.
     def ended(payload)
       ExperimentEventService.enqueue(ExperimentEventService::ENDED, payload)
     end
