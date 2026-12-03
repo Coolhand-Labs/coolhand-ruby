@@ -95,7 +95,8 @@ Coolhand.flush # optional: pending events are also sent at process exit
 - Events go out from the same background worker as captured logs, taking turns with them one request
   at a time, so they are covered by `Coolhand.flush` and sent at process exit. With
   `config.async_logging = false` a call sends the events queued so far before it returns; a call made
-  while another thread is already sending leaves its event for the next call or `Coolhand.flush`.
+  while another thread is already sending leaves its event for the next call, `Coolhand.flush` or the
+  exit flush.
 - Events queued while a request is in flight are sent together: up to 500 per request, at most 50 of
   them registrations and endings (the rest wait for the next request, in order), and under the
   server's 10MB body limit.
