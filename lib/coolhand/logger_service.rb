@@ -50,8 +50,7 @@ module Coolhand
         response_headers: options[:response_headers] && sanitize_headers(options[:response_headers]),
         status_code: options[:status_code] || 200,
         source: "#{source}_webhook"
-      }.merge(options.slice(:metadata, :conversation_id, :agent_id))
-      webhook_data[:metadata] = BodyRedactor.redact(webhook_data[:metadata]) if webhook_data.key?(:metadata)
+      }.merge(passthrough_fields(options))
 
       # Sent inline, on the caller's thread (it is not queued).
       log_to_api(webhook_data)
@@ -65,6 +64,13 @@ module Coolhand
 
       puts "COOLHAND WARNING: #{error_msg}"
       false
+    end
+
+    # The caller's own fields, sent along as given except that `metadata` is redacted like the bodies.
+    def passthrough_fields(options)
+      fields = options.slice(:metadata, :conversation_id, :agent_id)
+      fields[:metadata] = BodyRedactor.redact(fields[:metadata]) if fields.key?(:metadata)
+      fields
     end
 
     def build_webhook_url(source, event_type)
@@ -88,17 +94,18 @@ module Coolhand
         # Convert Rails HTTP_ prefix headers
         clean_key = key.to_s.gsub(/^HTTP_/, "").tr("_", "-").downcase
 
-        # Redact sensitive headers (shared with BaseInterceptor so both logging
-        # paths treat the same header names as sensitive)
-        clean_value = if BaseInterceptor.sensitive_header?(clean_key)
-          "[REDACTED]"
-        else
-          # A URL-valued header (Referer, Origin, Location) can carry credentials in its query or userinfo.
-          BaseInterceptor.sanitize_header_value(clean_key, value.to_s)
-        end
-        clean_headers[clean_key] = clean_value
+        clean_headers[clean_key] = clean_header_value(clean_key, value)
       end
       clean_headers
+    end
+
+    # Redacts sensitive headers (shared with BaseInterceptor so both logging paths treat the same header
+    # names as sensitive). A URL-valued header (Referer, Origin, Location) can carry credentials in its
+    # query or userinfo, so the rest are scrubbed of those.
+    def clean_header_value(clean_key, value)
+      return "[REDACTED]" if BaseInterceptor.sensitive_header?(clean_key)
+
+      BaseInterceptor.sanitize_header_value(clean_key, value.to_s)
     end
 
     # Rails' request.headers#each yields the whole Rack env, not just headers. Drop the
