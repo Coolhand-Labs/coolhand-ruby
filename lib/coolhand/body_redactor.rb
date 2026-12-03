@@ -18,6 +18,8 @@ module Coolhand
       authorization authorizationtoken accesstoken refreshtoken idtoken
       apikey clientsecret privatekey secretkey password
       xapikey secret secretaccesskey awssecretaccesskey sessiontoken bearertoken
+      authtoken apitoken oauthtoken apisecret webhooksecret signingkey signingsecret subscriptionkey
+      passphrase pwd passwd credentials credential sastoken connectionstring jwt cookie xgoogapikey
     ].freeze
 
     # Body keys whose *string* value is a URL that can carry credentials (MCP `server_url`, a

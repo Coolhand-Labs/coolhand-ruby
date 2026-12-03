@@ -20,6 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Internal: `LogQueue.submit` gained `on_abandon:` and `requeue:` options and a `before_flush` hook, `LogQueue.register_at_exit` is now public, and `ReadRequests` accepts a shorter per-call timeout ([#246](https://github.com/Coolhand-Labs/coolhand-ruby/pull/246)). No change for existing callers.
 
+### Fixed
+- Redaction hardening from the release red-team (no PR). Request and response bodies now also redact `auth_token`, `api_token`, `oauth_token`, `api_secret`, `webhook_secret`, `signing_key`, `subscription_key`, `passphrase`, `pwd`, `credentials`, `sas_token`, `connection_string`, `jwt`, `cookie` and `X-Goog-Api-Key` string values. Headers named `*sig*`, `*pwd*`, `*sas*` or `dpop` are redacted. A credential after a `;` inside a URL-valued header (`Location: https://h/cb?state=1;access_token=...`) is scrubbed. Webhooks sent through `forward_webhook` now scrub URL-valued headers and `metadata` the way the interceptor does.
+- A request header whose value is not valid UTF-8 no longer makes header sanitizing raise, which could replace the host's own LLM response with the error. The value is scrubbed of invalid bytes first.
+- A 2xx response from Coolhand whose body is JSON but not an object (an array, say) now counts as delivered instead of raising `TypeError` into the caller.
+
 ### Dependencies
 - `ruby/setup-ruby` bumped to 1.345.0 in CI and the publish workflow ([#241](https://github.com/Coolhand-Labs/coolhand-ruby/pull/241)).
 - `rubygems/release-gem` bumped to 1.5.0 in the publish workflow ([#242](https://github.com/Coolhand-Labs/coolhand-ruby/pull/242)).

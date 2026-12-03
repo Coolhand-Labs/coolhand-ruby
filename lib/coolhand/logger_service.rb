@@ -51,8 +51,9 @@ module Coolhand
         status_code: options[:status_code] || 200,
         source: "#{source}_webhook"
       }.merge(options.slice(:metadata, :conversation_id, :agent_id))
+      webhook_data[:metadata] = BodyRedactor.redact(webhook_data[:metadata]) if webhook_data.key?(:metadata)
 
-      # Send to API asynchronously
+      # Sent inline, on the caller's thread (it is not queued).
       log_to_api(webhook_data)
     end
 
@@ -89,7 +90,12 @@ module Coolhand
 
         # Redact sensitive headers (shared with BaseInterceptor so both logging
         # paths treat the same header names as sensitive)
-        clean_value = BaseInterceptor.sensitive_header?(clean_key) ? "[REDACTED]" : value.to_s
+        clean_value = if BaseInterceptor.sensitive_header?(clean_key)
+          "[REDACTED]"
+        else
+          # A URL-valued header (Referer, Origin, Location) can carry credentials in its query or userinfo.
+          BaseInterceptor.sanitize_header_value(clean_key, value.to_s)
+        end
         clean_headers[clean_key] = clean_value
       end
       clean_headers

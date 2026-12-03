@@ -331,6 +331,18 @@ RSpec.describe Coolhand::LoggerService do
           expect(raw["response_body"]).to eq("ok" => true, "session" => { "client_secret" => "[REDACTED]" })
         end
 
+        it "redacts metadata and URL-bearing header values, as the interceptor does" do
+          service.forward_webhook(
+            webhook_body: { "event" => "x" }, source: "acme",
+            headers: { "Referer" => "https://h.example/p?api_key=SECRET", "Origin" => "https://u:pw@h.example" },
+            metadata: { "auth_token" => "SECRET-META", "tag" => "ok" }
+          )
+
+          raw = forwarded_raw_request
+          expect(raw["headers"].values.join).not_to include("SECRET", "pw@")
+          expect(raw["metadata"]).to eq("auth_token" => "[REDACTED]", "tag" => "ok")
+        end
+
         it "redacts raw JSON text and SSE text bodies" do
           sse = %(event: m\ndata: {"api_key":"sk-WH-3","text":"hi"}\n\ndata: [DONE]\n\n)
 
