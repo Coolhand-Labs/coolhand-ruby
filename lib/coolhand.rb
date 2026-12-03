@@ -28,6 +28,7 @@ require_relative "coolhand/optimization_feedback_link_service"
 require_relative "coolhand/workload_service"
 require_relative "coolhand/savings_service"
 require_relative "coolhand/help_center_service"
+require_relative "coolhand/model_catalog_service"
 require_relative "coolhand/log_service"
 require_relative "coolhand/experiment_service"
 require_relative "coolhand/webhook_interceptor"
@@ -189,6 +190,13 @@ module Coolhand
     # configured one is sent and lifts the anonymous rate limit.
     def help_center_service
       HelpCenterService.new
+    end
+
+    # Creates a new ModelCatalogService, for searching Coolhand's catalog of LLM models and their pricing.
+    # Needs no API key, but anonymous callers get 1 request per minute per IP; only a configured private key
+    # lifts that, a public key does not.
+    def model_catalog_service
+      ModelCatalogService.new
     end
 
     # Creates a new OptimizationFeedbackLinkService instance, for linking feedback to an

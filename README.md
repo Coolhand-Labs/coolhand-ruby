@@ -162,6 +162,23 @@ Anonymous callers are limited to 30 requests per minute per IP. If `config.api_k
 
 See [Reading the Help Center →](docs/help-center.md) for parameters, the category filter and errors.
 
+## Searching the Model Catalog
+
+`Coolhand.model_catalog_service` searches Coolhand's catalog of LLM models and their pricing with **no API key required**:
+
+```ruby
+require 'coolhand'
+
+catalog = Coolhand.model_catalog_service
+
+models = catalog.search_models(provider: 'OpenAI', capability: %w[vision tools], sort: 'per_input_cost asc')
+model = catalog.get_model(models.first[:slug]) # full record: pricing tiers, history, ... (a second call within a minute needs a private api_key)
+```
+
+Anonymous callers are limited to 1 request per minute per IP (429 beyond that); only a configured **private** `config.api_key` lifts the limit, a public key does not. The whole catalog comes back in one call, so cache the result. These are read methods, so they **raise** where the write methods log and return `nil`.
+
+See [Searching the Model Catalog →](docs/model-catalog.md) for filters, Ransack predicates and errors.
+
 ## Linking Feedback to an Optimization
 
 Attach feedback to an optimization as evidence, one at a time or in bulk. These require your **private** API key and **raise** `Coolhand::Error` on failure (`Coolhand::HttpError` for non-2xx responses).
@@ -552,7 +569,7 @@ The monitor handles errors gracefully:
 - Failed API logging attempts are logged to console but don't interrupt your application
 - Invalid API keys will be reported but won't crash your app
 - Network issues are handled with appropriate error messages
-- The read methods (`search_templates`, `get_template`, `list_step_templates`, `get_step_template`, `search_workloads`, `get_realized_savings`, `search_logs`, `get_log`, `failure_summary`, `search_help_articles`, `get_help_article`, `list_help_categories`, `list_experiments`, `get_experiment`, `get_experiment_by_key`), the feedback-link methods, `register_experiment`, `update_experiment` and the `upsert` methods are the exception — they raise `Coolhand::Error` (`Coolhand::HttpError` for non-2xx responses); see [Reading Templates →](docs/template-search.md), [Reading Step Templates →](docs/step-templates.md), [Reading Workloads →](docs/workload-search.md), [Reading Realized Savings →](docs/savings.md), [Reading Logs →](docs/log-search.md), [Linking Feedback →](docs/feedback-links.md), [Declared Workloads →](docs/declared_workloads.md) and [Experiments →](docs/experiments.md)
+- The read methods (`search_templates`, `get_template`, `list_step_templates`, `get_step_template`, `search_workloads`, `get_realized_savings`, `search_logs`, `get_log`, `failure_summary`, `search_help_articles`, `get_help_article`, `list_help_categories`, `search_models`, `get_model`, `list_experiments`, `get_experiment`, `get_experiment_by_key`), the feedback-link methods, `register_experiment`, `update_experiment` and the `upsert` methods are the exception — they raise `Coolhand::Error` (`Coolhand::HttpError` for non-2xx responses); see [Reading Templates →](docs/template-search.md), [Reading Step Templates →](docs/step-templates.md), [Reading Workloads →](docs/workload-search.md), [Reading Realized Savings →](docs/savings.md), [Reading Logs →](docs/log-search.md), [Searching the Model Catalog →](docs/model-catalog.md), [Linking Feedback →](docs/feedback-links.md), [Declared Workloads →](docs/declared_workloads.md) and [Experiments →](docs/experiments.md)
 
 ## Documentation
 
@@ -564,6 +581,7 @@ The monitor handles errors gracefully:
 - **[Reading Realized Savings](docs/savings.md)** — Fetch the saving realized by switching templates or models, in total and per workload, and join it with workload metrics
 - **[Reading Logs](docs/log-search.md)** — Search logs with per-log cost, filter and sort by cost, and fetch one log with its cost breakdown
 - **[Reading the Help Center](docs/help-center.md)** — Search and read Coolhand's help center articles and list its sections, with no API key required
+- **[Searching the Model Catalog](docs/model-catalog.md)** — Search LLM models and their pricing by provider, capability and cost, and fetch one model's full record, with no API key required
 - **[Linking Feedback](docs/feedback-links.md)** — Link feedback to an optimization as evidence, singly or in bulk, using the private API key
 - **[Declared Workloads](docs/declared_workloads.md)** — Declare the workload and template of captured LLM calls with `Coolhand.with_context`, and create or rename them with `upsert`
 - **[Experiments](docs/experiments.md)** — Register, read and end A/B tests, report Squishling's experiments, check whether one should still run, and tag captured calls with their arm
