@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-03
+
+### Added
+- `Coolhand.experiment_service` for experiments (A/B tests) ([#246](https://github.com/Coolhand-Labs/coolhand-ruby/pull/246)). Four parts, documented in the new `docs/experiments.md`:
+  - **Private-key endpoints:** `list_experiments` (filters by `status`, `origin`, `kind` and `workload_id`, with pagination read from the `X-*` headers), `get_experiment`, `get_experiment_by_key`, `register_experiment` and `update_experiment`. They raise `Coolhand::HttpError` (with `status`) or `Coolhand::Error` like the other read services. A by-key key with an empty, `.` or `..` segment is refused before the request.
+  - **Experiment events:** `register`, `expose` and `ended` take Squishling's payloads unchanged, check `type` against the method, and never raise. Events are queued, sent in batches (at most 500 events, 50 of them registrations and endings, and under 10MB) to `POST /api/v2/experiment_events` with the ingest key, retried once on a network error, 429 or 5xx, and covered by `Coolhand.flush` and the exit flush. At most 10,000 events are held, and an event over the server's 128KB limit is dropped with a warning.
+  - **`experiment_status(key)`:** whether an experiment, and each fingerprint, should still run. It returns `nil` on any failure, never raises, waits at most 5 seconds per phase, and caches answers for 60 seconds (`nil` answers for 5).
+  - **Experiment tags:** `Coolhand.with_context` takes `experiment_key:`, `arm:` and an optional `fingerprint:`, and sends `declared.experiment` on the captured logs. An invalid tag is dropped with one warning per process, never raised. See `docs/declared_workloads.md`.
+- **Requires a Coolhand server that has the experiment events API** (Coolhand-Labs/coolhand#2515). Against an older server, events are dropped with a 404 and `experiment_status` returns `nil` with the ingest key.
+
+### Changed
+- Internal: `LogQueue.submit` gained `on_abandon:` and `requeue:` options and a `before_flush` hook, `LogQueue.register_at_exit` is now public, and `ReadRequests` accepts a shorter per-call timeout ([#246](https://github.com/Coolhand-Labs/coolhand-ruby/pull/246)). No change for existing callers.
+
+### Dependencies
+- `ruby/setup-ruby` bumped to 1.345.0 in CI and the publish workflow ([#241](https://github.com/Coolhand-Labs/coolhand-ruby/pull/241)).
+- `rubygems/release-gem` bumped to 1.5.0 in the publish workflow ([#242](https://github.com/Coolhand-Labs/coolhand-ruby/pull/242)).
+
 ## [0.13.0] - 2026-11-25
 
 ### Added
