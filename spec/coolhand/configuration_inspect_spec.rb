@@ -74,6 +74,14 @@ RSpec.describe Coolhand::Configuration do
       end
     end
 
+    it "keeps credentials out of pretty_inspect too" do
+      config = described_class.new
+      config.base_url = "https://fixture-user:fixture-pass@example.test/api"
+      config.api_key = "SECRETKEY123"
+
+      expect(config.pretty_inspect).not_to include("fixture-user", "fixture-pass", "SECRETKEY123")
+    end
+
     it "shows nil when no key is set" do
       expect(described_class.new.inspect).to include("api_key=nil")
     end

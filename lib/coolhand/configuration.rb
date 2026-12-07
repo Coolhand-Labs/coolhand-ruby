@@ -34,8 +34,8 @@ module Coolhand
     attr_reader :intercept_addresses, :intercept_path_patterns, :base_url, :auto_declare
 
     # Keeps credentials out of `p config`, `Rails.logger.info(config)` and error-page dumps.
-    # Never raises: inspect runs inside error handlers and debuggers, so if the URL can't be
-    # sanitized the whole value is masked rather than risk printing it raw.
+    # Doesn't raise StandardError: inspect runs inside error handlers and debuggers, so if the
+    # URL can't be sanitized the whole value is masked rather than risk printing it raw.
     def inspect
       "#<#{self.class} base_url=#{redacted_base_url.inspect} enabled=#{enabled.inspect} " \
         "api_key=#{api_key ? '[REDACTED]' : 'nil'}>"
