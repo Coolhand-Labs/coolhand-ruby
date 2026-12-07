@@ -512,6 +512,53 @@ RSpec.describe Coolhand::BaseInterceptor do
       end
     end
 
+    describe "credentials embedded in a path segment" do
+      let(:sk) { "sk-proj-Abc123Def456Ghi789Jkl012" }
+      let(:telegram) { "bot123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw" }
+      let(:redacted) { "%5BREDACTED%5D" }
+
+      it "redacts an sk- key segment and keeps the rest of the path" do
+        expect(described_class.sanitize_url("https://proxy.example/api/#{sk}/v1/chat/completions")).to eq(
+          "https://proxy.example/api/#{redacted}/v1/chat/completions"
+        )
+      end
+
+      it "redacts a trailing segment, one with a matrix suffix, a key- token and a Telegram-style bot token" do
+        expect(described_class.sanitize_url("https://h.example/api/#{sk}")).to eq("https://h.example/api/#{redacted}")
+        expect(described_class.sanitize_url("https://h.example/#{sk};v=1/x")).to eq("https://h.example/#{redacted};v=1/x")
+        expect(described_class.sanitize_url("https://h.example/key-#{'0123456789abcdef' * 2}/x")).to eq(
+          "https://h.example/#{redacted}/x"
+        )
+        expect(described_class.sanitize_url("https://api.telegram.example/#{telegram}/sendMessage")).to eq(
+          "https://api.telegram.example/#{redacted}/sendMessage"
+        )
+      end
+
+      it "redacts a path token in the fail-closed fallback for an unparseable URL" do
+        expect(described_class.sanitize_url("https://h.example/#{sk}/a b")).to eq("https://h.example/#{redacted}/a b")
+      end
+
+      it "leaves ordinary path segments alone" do
+        [
+          "https://api.openai.com/v1/chat/completions",
+          "https://api.openai.com/v1/models/gpt-4o-mini-2024-07-18",
+          "https://api.openai.com/v1/organization/admin_api_keys/key_abc123def456ghi789jkl",
+          "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-pro:generateContent",
+          "https://us-central1-aiplatform.googleapis.com/v1/projects/my-proj-123/locations/us-central1/" \
+          "publishers/google/models/gemini-pro:streamGenerateContent",
+          "https://res.openai.azure.com/openai/deployments/my-gpt-4o-deployment-eastus-2/chat/completions",
+          "https://h.example/sk-learn-pipeline-service/predict",
+          "https://h.example/sk-short1/x",
+          "https://h.example/robot123456:x/y",
+          "https://h.example/bot-status/health",
+          "https://bedrock-runtime.us-east-1.amazonaws.com/model/anthropic.claude-3-5-sonnet-20241022-v2:0/invoke",
+          "https://api.elevenlabs.io/v1/text-to-speech/21m00Tcm4TlvDq8ikWAM"
+        ].each do |url|
+          expect(described_class.sanitize_url(url)).to equal(url), url
+        end
+      end
+    end
+
     it "fails closed on bare query segments that have no '='" do
       expect(described_class.sanitize_url("https://api.example.com/v1?sk-abc123")).to eq(
         "https://api.example.com/v1?%5BREDACTED%5D"

@@ -130,6 +130,27 @@ module Coolhand
     PATH_MATRIX_PARAM_PATTERN = %r{;([^/;?#=&]+)=([^/;?#&]*)}
     QUERY_MATRIX_PARAM_PATTERN = /;([^;=&#]+)=([^;&#]*)/
 
+    # A whole path segment (optionally followed by a `;matrix` suffix) that is unmistakably a
+    # credential. Deliberately narrow, because a path segment is usually a model, version or
+    # deployment name that must stay readable in the logged URL, so only shapes that cannot be
+    # one are redacted: an OpenAI/Anthropic-style `sk-` key (20+ key characters including at
+    # least one digit, so a word slug such as `sk-learn-pipeline-service` is kept), a 32-hex
+    # `key-` token, and a Telegram-style `bot<digits>:<token>` segment. Anything else in a path
+    # is logged as received (see docs/configuration.md).
+    PATH_TOKEN_PATTERN = %r{
+      (?<=/)
+      (?:
+        sk-(?=[\w-]*\d)[\w-]{20,}
+        | key-\h{32}
+        | bot\d{5,}(?::|%3A)[\w-]{30,}
+      )
+      (?=[;/]|\z)
+    }x
+
+    def redact_path_tokens(path)
+      path.gsub(PATH_TOKEN_PATTERN, REDACTED_URL_VALUE)
+    end
+
     def sensitive_query_param?(name)
       decoded = begin
         # scrub: a percent-escaped invalid byte (`%FF`) must not make the match below raise.
@@ -156,7 +177,7 @@ module Coolhand
         modified = true
       end
 
-      path = uri.path && redact_matrix_params(uri.path, PATH_MATRIX_PARAM_PATTERN)
+      path = uri.path && redact_path_tokens(redact_matrix_params(uri.path, PATH_MATRIX_PARAM_PATTERN))
       if path != uri.path
         uri.path = path
         modified = true
@@ -180,7 +201,7 @@ module Coolhand
       # Fail closed: an unparseable URL can't be checked param-by-param, so drop everything
       # that could carry a credential (userinfo, query, fragment) rather than pass it through.
       stripped = url.to_s.sub(%r{//[^/?#]*@}, "//REDACTED@").split(/[?#]/, 2).first
-      redact_matrix_params(stripped, PATH_MATRIX_PARAM_PATTERN)
+      redact_path_tokens(redact_matrix_params(stripped, PATH_MATRIX_PARAM_PATTERN))
     end
 
     def redact_matrix_params(text, pattern)

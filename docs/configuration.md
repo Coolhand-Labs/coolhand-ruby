@@ -39,6 +39,14 @@ end
 
 Because it forces capture unconditionally and prints full request/response bodies to the console, only enable `debug_mode` in development — never in production or in an environment handling real user data.
 
+## URL Redaction
+
+Every URL Coolhand logs (the request URL, URLs inside `Location`/`Referer`-style headers and URL-valued body fields) has these credentials scrubbed: userinfo (`https://user:pw@host`), sensitive query parameters (`key=`, `token=`, `code=`, `X-Amz-Signature=`, and similar), `;key=value` matrix parameters and bare `?value` query segments. URL fragments are dropped.
+
+In the path, only segments that are unmistakably a credential are redacted: an `sk-` key (20+ key characters including a digit), a `key-` token of 32 hex characters, and a Telegram-style `bot<digits>:<token>` segment. Each is replaced with `%5BREDACTED%5D`. Every other path segment is logged as received, because redacting arbitrary segments would mangle model names, versions and deployment names.
+
+**Limit:** a credential that sits in a path segment of any other shape (a custom proxy token such as `/t/9f8a7c.../v1`, a `hf_` or `AIza` key) is not detected. If your gateway puts a secret in the URL path, move it to a header or a query parameter named `key`/`token`, or exclude that endpoint with `exclude_api_patterns`.
+
 ## Body Redaction
 
 Besides headers and URLs, Coolhand redacts credentials in the JSON body of both the request and the response before anything is sent. A redacted value becomes `[REDACTED]`; the rest of the body is untouched.
