@@ -25,6 +25,7 @@ require_relative "coolhand/feedback_service"
 require_relative "coolhand/template_service"
 require_relative "coolhand/step_template_service"
 require_relative "coolhand/optimization_feedback_link_service"
+require_relative "coolhand/optimization_service"
 require_relative "coolhand/workload_service"
 require_relative "coolhand/savings_service"
 require_relative "coolhand/help_center_service"
@@ -195,6 +196,12 @@ module Coolhand
     # optimization as evidence. Needs the private API key.
     def optimization_feedback_link_service
       OptimizationFeedbackLinkService.new
+    end
+
+    # Creates a new OptimizationService instance, for reading optimizations and how they ended
+    # (`list_optimizations`, `get_optimization`). Needs the private API key.
+    def optimization_service
+      OptimizationService.new
     end
 
     def required_field?(value)
