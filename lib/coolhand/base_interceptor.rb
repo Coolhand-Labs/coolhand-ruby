@@ -130,22 +130,29 @@ module Coolhand
     PATH_MATRIX_PARAM_PATTERN = %r{;([^/;?#=&]+)=([^/;?#&]*)}
     QUERY_MATRIX_PARAM_PATTERN = /;([^;=&#]+)=([^;&#]*)/
 
-    # A whole path segment (optionally followed by a `;matrix` suffix) that is unmistakably a
-    # credential. Deliberately narrow, because a path segment is usually a model, version or
-    # deployment name that must stay readable in the logged URL, so only shapes that cannot be
-    # one are redacted: an OpenAI/Anthropic-style `sk-` key (20+ key characters including at
-    # least one digit, so a word slug such as `sk-learn-pipeline-service` is kept), a 32-hex
-    # `key-` token, and a Telegram-style `bot<digits>:<token>` segment. Anything else in a path
-    # is logged as received (see docs/configuration.md).
+    # A whole path segment that is unmistakably a credential, followed by `;`, `/`, a short file
+    # extension or the end of the path. Deliberately narrow, because a path segment is usually a
+    # model, version or deployment name that must stay readable in the logged URL, so only shapes
+    # that cannot be one are redacted: an OpenAI/Anthropic-style `sk-` key (20+ key characters with
+    # a digit and an unbroken 16-character alphanumeric run, so a hyphenated word slug such as
+    # `sk-learn-pipeline-service-v2` is kept), `key-` plus 32 hex characters, and a Telegram-style
+    # `bot<5+ digits>:<30+ character token>` segment. Anything else in a path is logged as received
+    # (see docs/configuration.md).
     PATH_TOKEN_PATTERN = %r{
       (?<=/)
       (?:
-        sk-(?=[\w-]*\d)[\w-]{20,}
+        sk-(?=[\w-]*\d)(?=[\w-]*?[A-Za-z0-9]{16})[\w-]{20,}
         | key-\h{32}
-        | bot\d{5,}(?::|%3A)[\w-]{30,}
+        | bot\d{5,}(?::|%3[Aa])[\w-]{30,}
       )
+      (?:\.\w{1,5})?
       (?=[;/]|\z)
     }x
+
+    # Path credentials: `;key=value` matrix params, then whole-segment tokens.
+    def redact_path(path)
+      redact_path_tokens(redact_matrix_params(path, PATH_MATRIX_PARAM_PATTERN))
+    end
 
     def redact_path_tokens(path)
       path.gsub(PATH_TOKEN_PATTERN, REDACTED_URL_VALUE)
@@ -177,7 +184,7 @@ module Coolhand
         modified = true
       end
 
-      path = uri.path && redact_path_tokens(redact_matrix_params(uri.path, PATH_MATRIX_PARAM_PATTERN))
+      path = uri.path && redact_path(uri.path)
       if path != uri.path
         uri.path = path
         modified = true
@@ -201,7 +208,7 @@ module Coolhand
       # Fail closed: an unparseable URL can't be checked param-by-param, so drop everything
       # that could carry a credential (userinfo, query, fragment) rather than pass it through.
       stripped = url.to_s.sub(%r{//[^/?#]*@}, "//REDACTED@").split(/[?#]/, 2).first
-      redact_path_tokens(redact_matrix_params(stripped, PATH_MATRIX_PARAM_PATTERN))
+      redact_path(stripped)
     end
 
     def redact_matrix_params(text, pattern)

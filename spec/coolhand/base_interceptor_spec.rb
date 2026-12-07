@@ -534,6 +534,24 @@ RSpec.describe Coolhand::BaseInterceptor do
         )
       end
 
+      it "redacts a percent-encoded Telegram colon, two tokens in one path and a token with a file extension" do
+        expect(described_class.sanitize_url("https://h.example/#{telegram.sub(':', '%3A')}/x")).to eq(
+          "https://h.example/#{redacted}/x"
+        )
+        expect(described_class.sanitize_url("https://h.example/#{sk}/mid/#{sk}")).to eq(
+          "https://h.example/#{redacted}/mid/#{redacted}"
+        )
+        expect(described_class.sanitize_url("https://h.example/files/#{sk}.json")).to eq(
+          "https://h.example/files/#{redacted}"
+        )
+      end
+
+      it "redacts a path token inside a URL held by a header value" do
+        headers = described_class.sanitize_headers("Location" => "https://h.example/#{sk}/x")
+
+        expect(headers["Location"]).to eq("https://h.example/#{redacted}/x")
+      end
+
       it "redacts a path token in the fail-closed fallback for an unparseable URL" do
         expect(described_class.sanitize_url("https://h.example/#{sk}/a b")).to eq("https://h.example/#{redacted}/a b")
       end
@@ -549,6 +567,10 @@ RSpec.describe Coolhand::BaseInterceptor do
           "https://res.openai.azure.com/openai/deployments/my-gpt-4o-deployment-eastus-2/chat/completions",
           "https://h.example/sk-learn-pipeline-service/predict",
           "https://h.example/sk-short1/x",
+          "https://h.example/sk-learn-pipeline-service-v2/predict",
+          "https://h.example/key-#{'0123456789abcdef' * 2}0/x",
+          "https://h.example/key-0123456789abcdef/x",
+          "https://h.example/bot123456789:short/x",
           "https://h.example/robot123456:x/y",
           "https://h.example/bot-status/health",
           "https://bedrock-runtime.us-east-1.amazonaws.com/model/anthropic.claude-3-5-sonnet-20241022-v2:0/invoke",
