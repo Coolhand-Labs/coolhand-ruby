@@ -44,6 +44,36 @@ RSpec.describe Coolhand::Configuration do
       expect(config.inspect).to include("base_url=nil")
     end
 
+    context "when sanitizing the base URL raises" do
+      let(:url) { "https://fixture-user:fixture-pass@example.test/api?api_key=fixture-key" }
+      let(:config) do
+        described_class.new.tap do |c|
+          c.base_url = url
+          c.api_key = "SECRETKEY123"
+        end
+      end
+
+      before do
+        allow(Coolhand::BaseInterceptor).to receive(:sanitize_url).and_raise(RuntimeError, "boom #{url}")
+      end
+
+      it "returns a string instead of raising" do
+        expect(config.inspect).to be_a(String)
+      end
+
+      it "fails closed with a fully redacted base_url" do
+        expect(config.inspect).to include('base_url="[REDACTED]"')
+      end
+
+      it "leaks neither the raw URL nor its credentials, and still redacts the API key" do
+        result = config.inspect
+
+        expect(result).not_to include(url, "fixture-user", "fixture-pass", "fixture-key", "example.test")
+        expect(result).not_to include("SECRETKEY123")
+        expect(result).to include("api_key=[REDACTED]")
+      end
+    end
+
     it "shows nil when no key is set" do
       expect(described_class.new.inspect).to include("api_key=nil")
     end
