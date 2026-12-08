@@ -76,8 +76,9 @@ Coolhand.feedback_service.create_feedback(
 ### Experiment tags
 
 `experiment_key:` and `arm:`, with an optional `fingerprint:` and, for a shadow test, an optional
-`pair_id:`, tag every log captured in the block with the experiment arm it ran under. Coolhand uses the tag to score the experiment and to keep a challenger's
-traffic apart from its template's dashboard. See [Experiments](experiments.md).
+`pair_id:`, tag every log captured in the block with the experiment arm it ran under. Coolhand uses the
+tag to score the experiment and to keep a challenger's traffic apart from its template's dashboard. See
+[Experiments](experiments.md).
 
 ```ruby
 Coolhand.with_context(experiment_key: "TicketTriage#call/haiku_is_enough", arm: "challenger",
