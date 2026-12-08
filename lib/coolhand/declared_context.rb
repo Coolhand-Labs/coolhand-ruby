@@ -75,6 +75,8 @@ module Coolhand
     def experiment_tag(key, arm, fingerprint, pair_id = nil)
       return INHERIT if [key, arm, fingerprint, pair_id].all?(&:nil?)
 
+      pair_id = pair_id.to_s if pair_id.is_a?(Integer)
+
       if valid_experiment_tag?(key, arm, fingerprint, pair_id)
         tag = { key: key, arm: arm, fingerprint: fingerprint, pair_id: pair_id }.compact
         return tag.transform_values { |v| v.dup.freeze }.freeze

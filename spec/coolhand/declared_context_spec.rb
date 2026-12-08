@@ -379,6 +379,7 @@ RSpec.describe Coolhand::DeclaredContext do
       expect(declared_experiment(experiment_key: "exp", arm: "apprentice", pair_id: "p" * 255))
         .to eq(key: "exp", arm: "apprentice", pair_id: "p" * 255)
       expect(declared_experiment(experiment_key: "exp", arm: "a", pair_id: "ticket-42")[:pair_id]).to be_frozen
+      expect(declared_experiment(experiment_key: "exp", arm: "a", pair_id: 42)[:pair_id]).to eq("42")
     end
 
     it "treats a nil fingerprint as not given" do
@@ -409,7 +410,7 @@ RSpec.describe Coolhand::DeclaredContext do
       "a pair_id with a space" => { experiment_key: "exp", arm: "a", pair_id: "ticket 42" },
       "a pair_id starting with a symbol" => { experiment_key: "exp", arm: "a", pair_id: "#42" },
       "an empty pair_id" => { experiment_key: "exp", arm: "a", pair_id: "" },
-      "a pair_id that isn't a String" => { experiment_key: "exp", arm: "a", pair_id: 42 }
+      "a pair_id that isn't a String or an Integer" => { experiment_key: "exp", arm: "a", pair_id: :ticket }
     }.each do |description, context|
       it "drops the whole tag for #{description}, without raising" do
         expect { expect(declared_experiment(**context)).to be_nil }.to output(/Ignoring experiment tag/).to_stdout
@@ -438,7 +439,7 @@ RSpec.describe Coolhand::DeclaredContext do
       end
     end
 
-    it "is inherited by an inner block that sets none of the three, even one declaring a new workload" do
+    it "is inherited by an inner block that sets none of the four, even one declaring a new workload" do
       Coolhand.with_context(**tag) do
         Coolhand.with_context(workload: { key: "other" }, template: { key: "other/t" }) do
           expect(described_class.current[:experiment]).to include(arm: "challenger")
