@@ -51,13 +51,15 @@ module Coolhand
 
     # Registers an A/B test for Coolhand to score. `arms` is an Array of Hashes (`key`, `role`, and
     # optionally `name`, `template_id`, `template_external_key`). Times may be Time, DateTime, Date or
-    # ISO 8601 Strings. Returns the experiment (detail view).
-    def register_experiment(key:, name:, evaluate_at:, arms:, hypothesis: nil, kind: nil, primary_metric: nil,
-      started_at: nil, workload_id: nil)
+    # ISO 8601 Strings. `traffic_mode: "shadow"` registers a shadow test instead (arms `baseline` and
+    # `apprentice`, an optional `comparator`), for which the server makes `evaluate_at` optional; a split
+    # test without one is refused with a 422. Returns the experiment (detail view).
+    def register_experiment(key:, name:, arms:, evaluate_at: nil, hypothesis: nil, kind: nil, primary_metric: nil,
+      started_at: nil, workload_id: nil, traffic_mode: nil, comparator: nil)
       experiment = {
         key: key, name: name, hypothesis: hypothesis, kind: kind, primary_metric: primary_metric,
         started_at: time_param(:started_at, started_at), evaluate_at: time_param(:evaluate_at, evaluate_at),
-        workload_id: workload_id, arms: arms
+        workload_id: workload_id, traffic_mode: traffic_mode, comparator: comparator, arms: arms
       }.compact
       request_json(:post, api_endpoint, ERROR_NOUN, body: { experiment: experiment })
     end

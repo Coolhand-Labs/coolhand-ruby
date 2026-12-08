@@ -313,6 +313,13 @@ RSpec.describe Coolhand::DeclaredContext do
       )
     end
 
+    it "sends a shadow test's pair_id in the experiment tag" do
+      Coolhand.with_context(experiment_key: "support/haiku", arm: "apprentice", pair_id: "ticket-42") { call_llm }
+
+      expect(posted.fetch(0).dig("llm_request_log", "declared", "experiment"))
+        .to eq("key" => "support/haiku", "arm" => "apprentice", "pair_id" => "ticket-42")
+    end
+
     it "keeps the experiment tag when logs are sent from the background queue" do
       Coolhand.configuration.async_logging = true
 
@@ -362,6 +369,18 @@ RSpec.describe Coolhand::DeclaredContext do
       expect(experiment).to be_frozen
     end
 
+    it "takes pair_id: as a keyword" do
+      expect(Coolhand.method(:with_context).parameters).to include(%i[key pair_id])
+    end
+
+    it "adds a pair_id to the tag, with or without a fingerprint" do
+      expect(declared_experiment(**tag, pair_id: "ticket-42:try.1"))
+        .to eq(key: tag[:experiment_key], arm: "challenger", fingerprint: "3f9a1c2b4d5e", pair_id: "ticket-42:try.1")
+      expect(declared_experiment(experiment_key: "exp", arm: "apprentice", pair_id: "p" * 255))
+        .to eq(key: "exp", arm: "apprentice", pair_id: "p" * 255)
+      expect(declared_experiment(experiment_key: "exp", arm: "a", pair_id: "ticket-42")[:pair_id]).to be_frozen
+    end
+
     it "treats a nil fingerprint as not given" do
       expect(declared_experiment(experiment_key: "exp", arm: "a", fingerprint: nil)).to eq(key: "exp", arm: "a")
     end
@@ -384,9 +403,15 @@ RSpec.describe Coolhand::DeclaredContext do
       "a key that isn't a String" => { experiment_key: :exp, arm: "a" },
       "an uppercase fingerprint" => { experiment_key: "exp", arm: "a", fingerprint: "ABC" },
       "a fingerprint over 64 characters" => { experiment_key: "exp", arm: "a", fingerprint: "f" * 65 },
-      "an empty fingerprint" => { experiment_key: "exp", arm: "a", fingerprint: "" }
+      "an empty fingerprint" => { experiment_key: "exp", arm: "a", fingerprint: "" },
+      "only a pair_id" => { pair_id: "ticket-42" },
+      "a pair_id over 255 characters" => { experiment_key: "exp", arm: "a", pair_id: "p" * 256 },
+      "a pair_id with a space" => { experiment_key: "exp", arm: "a", pair_id: "ticket 42" },
+      "a pair_id starting with a symbol" => { experiment_key: "exp", arm: "a", pair_id: "#42" },
+      "an empty pair_id" => { experiment_key: "exp", arm: "a", pair_id: "" },
+      "a pair_id that isn't a String" => { experiment_key: "exp", arm: "a", pair_id: 42 }
     }.each do |description, context|
-      it "drops all three for #{description}, without raising" do
+      it "drops the whole tag for #{description}, without raising" do
         expect { expect(declared_experiment(**context)).to be_nil }.to output(/Ignoring experiment tag/).to_stdout
       end
     end
@@ -402,6 +427,14 @@ RSpec.describe Coolhand::DeclaredContext do
 
       Coolhand.with_context(workload: { key: "w" }, experiment_key: "exp") do
         expect(described_class.current).to eq(workload: { key: "w" })
+      end
+    end
+
+    it "is replaced as a whole by an inner block that sets only a pair_id, which alone is invalid" do
+      Coolhand.configuration.silent = true
+
+      Coolhand.with_context(**tag) do
+        expect(declared_experiment(pair_id: "ticket-42")).to be_nil
       end
     end
 

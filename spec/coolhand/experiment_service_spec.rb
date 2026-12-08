@@ -156,6 +156,24 @@ RSpec.describe Coolhand::ExperimentService do
       end).to have_been_requested
     end
 
+    it "registers a shadow test with a comparator and no evaluation date" do
+      stub = stub_request(:post, endpoint).to_return(status: 201, body: detail.to_json)
+      arms = [{ key: "baseline", role: "champion", template_external_key: "Support#answer" },
+              { key: "apprentice", role: "challenger" }]
+
+      service.register_experiment(key: "support/haiku", name: "Haiku shadows Sonnet", arms: arms,
+        traffic_mode: "shadow", comparator: { type: "fields", fields: ["label"] })
+
+      expect(stub.with do |request|
+        JSON.parse(request.body)["experiment"] == {
+          "key" => "support/haiku", "name" => "Haiku shadows Sonnet", "traffic_mode" => "shadow",
+          "comparator" => { "type" => "fields", "fields" => ["label"] },
+          "arms" => [{ "key" => "baseline", "role" => "champion", "template_external_key" => "Support#answer" },
+                     { "key" => "apprentice", "role" => "challenger" }]
+        }
+      end).to have_been_requested
+    end
+
     it "raises a 422 HttpError carrying the field errors" do
       stub_request(:post, endpoint).to_return(status: 422,
         body: { errors: { arms: ["need exactly one champion"] } }.to_json)
