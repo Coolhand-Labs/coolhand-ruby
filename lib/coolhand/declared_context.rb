@@ -72,13 +72,13 @@ module Coolhand
     # `{ key:, arm:, fingerprint:, pair_id: }` (the last two only when given), INHERIT when none of the
     # four is given, or nil for an invalid tag. A bad tag never raises: it must not break the caller's LLM
     # call, and the warning is written once per process because apps wrap every call.
-    def experiment_tag(key, arm, fingerprint, pair_id = nil)
+    def experiment_tag(key, arm, fingerprint, pair_id)
       return INHERIT if [key, arm, fingerprint, pair_id].all?(&:nil?)
 
-      pair_id = pair_id.to_s if pair_id.is_a?(Integer)
+      pair = pair_id.is_a?(Integer) ? pair_id.to_s : pair_id
 
-      if valid_experiment_tag?(key, arm, fingerprint, pair_id)
-        tag = { key: key, arm: arm, fingerprint: fingerprint, pair_id: pair_id }.compact
+      if valid_experiment_tag?(key, arm, fingerprint, pair)
+        tag = { key: key, arm: arm, fingerprint: fingerprint, pair_id: pair }.compact
         return tag.transform_values { |v| v.dup.freeze }.freeze
       end
 

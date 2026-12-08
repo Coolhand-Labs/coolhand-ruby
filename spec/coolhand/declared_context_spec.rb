@@ -410,6 +410,8 @@ RSpec.describe Coolhand::DeclaredContext do
       "a pair_id with a space" => { experiment_key: "exp", arm: "a", pair_id: "ticket 42" },
       "a pair_id starting with a symbol" => { experiment_key: "exp", arm: "a", pair_id: "#42" },
       "an empty pair_id" => { experiment_key: "exp", arm: "a", pair_id: "" },
+      "a negative Integer pair_id" => { experiment_key: "exp", arm: "a", pair_id: -1 },
+      "an Integer pair_id over 255 digits" => { experiment_key: "exp", arm: "a", pair_id: 10**255 },
       "a pair_id that isn't a String or an Integer" => { experiment_key: "exp", arm: "a", pair_id: :ticket }
     }.each do |description, context|
       it "drops the whole tag for #{description}, without raising" do

@@ -98,8 +98,8 @@ logs of each `pair_id` and records whether their answers agree, by `comparator`:
 | omitted, or `{ type: "exact" }` | The whole answers are equal: as JSON when both are JSON (key order and whitespace don't matter), otherwise as text |
 | `{ type: "fields", fields: [...] }` | The listed fields of two JSON objects are equal. A field is a name or a dotted path into objects and lists (`"answer.label"`, `"items.0.id"`); 1-20 fields |
 
-`hypothesis` and `evaluate_at` are optional for a shadow test: it has no end date, and `evaluate_at` is its
-next scoring date. The response has `traffic_mode` and `comparator`, and a `declared` value on both arms.
+`evaluate_at` is optional for a shadow test: it has no end date, and `evaluate_at` is its next scoring
+date. The response has `traffic_mode` and `comparator`, and a `declared` value on both arms.
 
 ## The experiment service (ingest key)
 
