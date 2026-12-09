@@ -186,6 +186,12 @@ RSpec.describe Coolhand, if: !LIVE_EXPERIMENTS_URL.empty? do
       expect(output).to match(/Dropped 1 experiment event\(s\): 401/)
     end
 
+    it "refuses the private-key reads to an invalid key with a 401" do
+      expect { service.list_experiments }.to raise_error(Coolhand::HttpError) { |e| expect(e.status).to eq(401) }
+      expect { service.get_experiment("anything") }
+        .to raise_error(Coolhand::HttpError) { |e| expect(e.status).to eq(401) }
+    end
+
     it "returns nil from experiment_status, with a warning" do
       output = output_of { expect(service.experiment_status("anything")).to be_nil }
 
@@ -201,6 +207,26 @@ RSpec.describe Coolhand, if: !LIVE_EXPERIMENTS_URL.empty? do
 
       expect(result.experiments.size).to be <= 2
       expect(result.pagination.per_page).to eq(2)
+    end
+
+    it "gets a listed experiment exactly as the server sends it, fields the gem does not document included" do
+      summary = service.list_experiments(per: 1).experiments.first
+      raise "The live client has no experiments to read; this spec does not create one." unless summary
+
+      detail = service.get_experiment(summary[:id])
+      raw = Net::HTTP.get_response(URI("#{LIVE_EXPERIMENTS_URL}/v2/experiments/#{summary[:id]}"),
+        "X-API-Key" => LIVE_PRIVATE_KEY)
+
+      expect(raw.code).to eq("200")
+      expect(detail).to eq(JSON.parse(raw.body, symbolize_names: true))
+      expect(detail).to include(id: summary[:id], key: summary[:key], arms: summary[:arms])
+      expect(detail[:result]).to be_a(Hash)
+      expect(detail[:revisions]).to be_an(Array)
+    end
+
+    it "raises a 404 HttpError for an unknown experiment id" do
+      expect { service.get_experiment("nosuchexperiment") }
+        .to raise_error(Coolhand::HttpError) { |e| expect(e.status).to eq(404) }
     end
 
     it "rejects an unknown status filter with 422" do

@@ -71,6 +71,28 @@ An arm registered without a template is scored on tagged logs: tag its calls wit
 `declared.experiment` value (on the arm in the response), as described under
 [Experiment tags](#experiment-tags-on-captured-logs).
 
+### Reading an evaluation
+
+`result` is `{}` until the first nightly evaluation has run. After that it has the `window` of traffic
+it scored (`{ from:, to: }`) and, in `metrics`, every metric as a Hash of arm key to that arm's score:
+
+```ruby
+experiment = Coolhand.experiment_service.get_experiment(id)
+(experiment[:result][:metrics] || {}).each do |metric, arms|
+  arms.each do |arm, score|
+    puts [metric, arm, score[:value], score[:delta], score[:confidence], score[:p_winner], score[:note]].join(" ")
+  end
+end
+```
+
+Every score has `n`, `value`, `delta` (against the champion), `z`, `confidence` (`0.9`, `0.95`, `0.99`
+or `nil`), `p_winner` (the probability the arm is best) and `note` (why a difference wasn't tested:
+`needs_participants`, `needs_conversions` or `no_variance`). Rate metrics (`correctness_pass_rate`,
+`feedback`, `failures`) add `conversions`; average metrics (`correctness_score`, `cost`, `latency`) add
+`mean` and `stddev`. Like every key in the body, metric names and arm keys are Symbols, so look an arm
+up with `arm[:key].to_sym`. Fields the server adds later, on the experiment, in `result` or in a score,
+and enum values the gem doesn't list, are returned as they are, so they reach you without a gem update.
+
 ## The experiment service (ingest key)
 
 `register`, `expose` and `ended` take Squishling's experiment payloads and send them, unchanged, to
