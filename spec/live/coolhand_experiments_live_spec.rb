@@ -200,6 +200,11 @@ RSpec.describe Coolhand, if: !LIVE_EXPERIMENTS_URL.empty? do
   end
 
   context "with the private key", if: !LIVE_PRIVATE_KEY.empty? do
+    def register_live_experiment(key)
+      service.register_experiment(key: key, name: "ruby live #{key}", evaluate_at: Time.now + (7 * 86_400),
+        arms: [{ key: "control", role: "champion" }, { key: "variant", role: "challenger" }])
+    end
+
     before { configure(LIVE_PRIVATE_KEY) }
 
     it "lists experiments with pagination from the headers" do
@@ -209,19 +214,21 @@ RSpec.describe Coolhand, if: !LIVE_EXPERIMENTS_URL.empty? do
       expect(result.pagination.per_page).to eq(2)
     end
 
-    it "gets a listed experiment exactly as the server sends it, fields the gem does not document included" do
-      summary = service.list_experiments(per: 1).experiments.first
-      raise "The live client has no experiments to read; this spec does not create one." unless summary
+    it "gets an experiment exactly as the server sends it, fields the gem does not document included" do
+      key = fresh_key
+      registered = register_live_experiment(key)
+      id = registered[:id]
 
-      detail = service.get_experiment(summary[:id])
-      raw = Net::HTTP.get_response(URI("#{LIVE_EXPERIMENTS_URL}/v2/experiments/#{summary[:id]}"),
-        "X-API-Key" => LIVE_PRIVATE_KEY)
+      detail = service.get_experiment(id)
+      raw = Net::HTTP.get_response(URI("#{service.api_endpoint}/#{id}"), "X-API-Key" => LIVE_PRIVATE_KEY)
 
       expect(raw.code).to eq("200")
       expect(detail).to eq(JSON.parse(raw.body, symbolize_names: true))
-      expect(detail).to include(id: summary[:id], key: summary[:key], arms: summary[:arms])
+      expect(detail).to include(id: id, key: key, arms: registered[:arms])
       expect(detail[:result]).to be_a(Hash)
       expect(detail[:revisions]).to be_an(Array)
+    ensure
+      service.update_experiment(id, status: "cancelled") if id
     end
 
     it "raises a 404 HttpError for an unknown experiment id" do
@@ -236,8 +243,7 @@ RSpec.describe Coolhand, if: !LIVE_EXPERIMENTS_URL.empty? do
 
     it "registers, reads by id and key, and cancels an experiment" do
       key = fresh_key
-      registered = service.register_experiment(key: key, name: "ruby live #{key}", evaluate_at: Time.now + (7 * 86_400),
-        arms: [{ key: "control", role: "champion" }, { key: "variant", role: "challenger" }])
+      registered = register_live_experiment(key)
 
       expect(registered).to include(key: key, origin: "api", status: "running")
       id = registered[:id]

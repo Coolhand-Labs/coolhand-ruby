@@ -24,7 +24,7 @@ RSpec.describe Coolhand::ExperimentService do
     }
   end
   let(:detail) { experiment.merge(result: {}, revisions: []) }
-  # The definition's evaluated show example, as the server's Evaluator returns it for a two-arm test.
+  # A real evaluated show response for a two-arm test (issue #270).
   let(:evaluated) do
     {
       window: { from: "2026-12-04T14:02:30Z", to: "2026-12-09T14:02:31Z" },
@@ -115,11 +115,13 @@ RSpec.describe Coolhand::ExperimentService do
     end
 
     it "returns rows with fields and enum values it does not know unchanged" do
-      row = experiment.merge(kind: nil, primary_metric: "agreement_rate", verdict: "ready_to_promote",
+      row = experiment.merge(kind: "shadow", primary_metric: "agreement_rate", verdict: "ready_to_promote",
         assessment: { opinion: "keep_running" })
       stub_request(:get, endpoint).to_return(status: 200, body: [row].to_json, headers: json_headers)
 
-      expect(service.list_experiments.experiments).to eq([row])
+      experiments = service.list_experiments.experiments
+      expect(experiments).to eq([row])
+      expect(experiments.first[:kind]).to eq("shadow")
     end
 
     it "raises a 401 HttpError for the public key" do
@@ -197,10 +199,12 @@ RSpec.describe Coolhand::ExperimentService do
     end
 
     it "does not reject enum values it does not know" do
-      body = detail.merge(kind: nil, primary_metric: "agreement_rate", verdict: "promote")
+      body = detail.merge(kind: "shadow", primary_metric: "agreement_rate", verdict: "promote")
       stub_request(:get, "#{endpoint}/e7x2mn4qk1zz").to_return(status: 200, body: body.to_json)
 
-      expect(service.get_experiment("e7x2mn4qk1zz")).to eq(body)
+      experiment = service.get_experiment("e7x2mn4qk1zz")
+      expect(experiment).to eq(body)
+      expect(experiment[:kind]).to eq("shadow")
     end
 
     it "raises a 404 HttpError for an unknown or another client's id" do
