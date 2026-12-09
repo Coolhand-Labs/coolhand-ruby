@@ -42,6 +42,8 @@ keyword, and the `per_page` alias, since this gem only sends `per`.
 | `error_contains` | String | Case-insensitive substring of the failed request's error text. Pass a `failure_summary` `:error_pattern` to list the logs behind that pattern. |
 | `model`, `source_api`, `source_api_result`, `source_application` | String | Exact match. `source_api_result` is `success`, `failed`, `operational` or `unmatched`. |
 | `project_path` | String | Exact match against `metadata.project_path`. |
+| `experiment_key` | String | Only logs tagged into this A/B test (`metadata.coolhand_declared.experiment_key`). |
+| `experiment_arm` | String | Only logs tagged into this experiment arm (`metadata.coolhand_declared.arm`). Without `experiment_key` it matches that arm in every experiment. |
 | `unmatched_only` | Boolean | Only logs with no template. |
 | `days_back` | Integer | Last N days. Unset means unrestricted. Ignored when `since` is given; with only `until`, the window is `days_back` long ending at `until`. |
 | `since`, `until` | Time, DateTime, Date or String | Bounds on `created_at`: `since` inclusive, `until` exclusive. See [Windows](workload-search.md#windows-since-and-until). |

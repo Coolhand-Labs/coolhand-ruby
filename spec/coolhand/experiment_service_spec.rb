@@ -23,7 +23,18 @@ RSpec.describe Coolhand::ExperimentService do
       verdict: nil, recommended_arm_key: nil, arms: arms
     }
   end
-  let(:detail) { experiment.merge(result: { window: {}, metrics: {} }, revisions: []) }
+  let(:live) do
+    {
+      as_of: "2026-12-09T14:02:31Z", exposures: 120, first_exposure_at: "2026-12-01T09:20:00Z",
+      latest_exposure_at: "2026-12-09T13:59:12Z", calls: 118, failures: 3,
+      cost: { n: 112, total: 0.4704, mean: 0.0042, coverage: 0.9739 },
+      latency_ms: { n: 115, total: 212_750, mean: 1850, coverage: 1 }
+    }
+  end
+  let(:detail) do
+    experiment.merge(result: { window: {}, metrics: {} }, revisions: [],
+      arms: arms.map { |arm| arm.merge(live: live) })
+  end
 
   before do
     Coolhand.configure do |config|
@@ -53,6 +64,23 @@ RSpec.describe Coolhand::ExperimentService do
       expect(result.experiments).to eq([experiment])
       expect(result.pagination.to_h).to include(current_page: 2, per_page: 10, total_count: 11, total_pages: 2,
         has_next_page: false, has_prev_page: true)
+    end
+
+    it "sends q to search the key and name alongside the other filters" do
+      stub = stub_request(:get, endpoint).with(query: { q: "checkout copy", status: "running" })
+        .to_return(status: 200, body: [experiment].to_json, headers: json_headers)
+
+      expect(service.list_experiments(q: "checkout copy", status: "running").experiments).to eq([experiment])
+      expect(stub).to have_been_requested
+    end
+
+    it "leaves live off the listed arms" do
+      stub_request(:get, endpoint).to_return(status: 200, body: [experiment].to_json, headers: json_headers)
+
+      arms = service.list_experiments.experiments.flat_map { |row| row[:arms] }
+
+      expect(arms).not_to be_empty
+      expect(arms).to all(satisfy { |arm| !arm.key?(:live) })
     end
 
     it "sends no query for no filters" do
@@ -91,6 +119,35 @@ RSpec.describe Coolhand::ExperimentService do
       stub_request(:get, "#{endpoint}/e7x2mn4qk1zz").to_return(status: 200, body: detail.to_json)
 
       expect(service.get_experiment("e7x2mn4qk1zz")).to eq(detail)
+    end
+
+    it "returns each arm's live traffic with its nullable fields" do
+      stub_request(:get, "#{endpoint}/e7x2mn4qk1zz").to_return(status: 200, body: detail.to_json)
+
+      expect(service.get_experiment("e7x2mn4qk1zz")[:arms].first[:live]).to eq(live)
+    end
+
+    it "keeps null live fields as nil and zero exposures as 0" do
+      empty = { as_of: live[:as_of], exposures: nil, first_exposure_at: nil, latest_exposure_at: nil, calls: 0,
+                failures: 0, cost: { n: 0, total: nil, mean: nil, coverage: nil },
+                latency_ms: { n: 0, total: nil, mean: nil, coverage: nil } }
+      body = detail.merge(arms: [arms.first.merge(live: empty), arms.last.merge(live: live.merge(exposures: 0))])
+      stub_request(:get, "#{endpoint}/e7x2mn4qk1zz").to_return(status: 200, body: body.to_json)
+
+      first, second = service.get_experiment("e7x2mn4qk1zz")[:arms].map { |arm| arm[:live] }
+
+      expect(first).to eq(empty)
+      expect(first[:exposures]).to be_nil
+      expect(first[:cost][:coverage]).to be_nil
+      expect(second[:exposures]).to eq(0)
+    end
+
+    it "keeps live fields the SDK does not know" do
+      extra = live.merge(p95_ms: 4100, cost: live[:cost].merge(currency: "USD"))
+      body = detail.merge(arms: [arms.first.merge(live: extra)])
+      stub_request(:get, "#{endpoint}/e7x2mn4qk1zz").to_return(status: 200, body: body.to_json)
+
+      expect(service.get_experiment("e7x2mn4qk1zz")[:arms].first[:live]).to eq(extra)
     end
 
     it "raises a 404 HttpError for an unknown or another client's id" do
