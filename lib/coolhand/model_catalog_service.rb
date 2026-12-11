@@ -16,6 +16,9 @@ module Coolhand
 
     ERROR_NOUN = "Model catalog"
     BLANK_SLUG_MESSAGE = "get_model: slug must be a non-empty string"
+    # A flat Ransack key; anything else (`x][y`, `&`, `=`, spaces) would reshape the `q[<key>]` parameter.
+    PREDICATE_KEY = /\A[A-Za-z0-9_]+\z/
+    MAX_KEY_ECHO = 40
 
     # Keyword => Ransack key, for the filters that map to exactly one predicate.
     RANSACK_FILTERS = {
@@ -38,9 +41,10 @@ module Coolhand
     # predicates, e.g. `{ per_input_cost_lt: 0.000001 }`, sent as `q[<key>]` (an Array value as `q[<key>][]`); a
     # predicate on the same key as a named filter (`provider_eq` and `provider:`) wins when its value is not an
     # Array, and a non-Hash raises {Coolhand::Error}. Blank String and list values count as omitted, as does
-    # `nil`. Returns an Array of Symbol-keyed Hashes; raises {Coolhand::HttpError} on a non-2xx response (400 for
-    # a bad filter, 429 when the anonymous limit is exceeded). Every row carries its `:slug`, which is what
-    # {#get_model} takes.
+    # `nil`. Predicate keys must be flat names (letters, digits and underscores); any other key raises
+    # {Coolhand::Error} before any request, even when its value is blank. Returns an Array of Symbol-keyed
+    # Hashes; raises {Coolhand::HttpError} on a non-2xx response (400 for a bad filter, 429 when the
+    # anonymous limit is exceeded). Every row carries its `:slug`, which is what {#get_model} takes.
     def search_models(source_api: nil, provider: nil, model: nil, model_type: nil, sort: nil, capability: nil,
       input_modality: nil, output_modality: nil, available_for_bakeoff: nil, include_deprecated: nil,
       predicates: {})
@@ -82,12 +86,20 @@ module Coolhand
 
     # An Array is sent as `q[<key>][]` so Ransack reads it as one list (`_in`, `_not_in`).
     def add_predicate(params, key, value)
+      check_predicate_key(key)
       if value.is_a?(Array)
         items = value.reject { |item| omitted?(item) }
         params["q[#{key}][]"] = items unless items.empty?
       elsif !omitted?(value)
         params["q[#{key}]"] = value
       end
+    end
+
+    def check_predicate_key(key)
+      return if key.to_s.match?(PREDICATE_KEY)
+
+      raise Error, "search_models: invalid predicate key #{key.to_s[0, MAX_KEY_ECHO].inspect}; " \
+                   "keys must contain only letters, digits and underscores"
     end
 
     def list_value(value)
