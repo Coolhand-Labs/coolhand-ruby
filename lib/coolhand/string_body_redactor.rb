@@ -22,13 +22,18 @@ module Coolhand
     # a rewritten line keeps its own.
     DATA_LINE = /(?<![^\r\n\uFEFF])data:([ \t]*)([^\r\n]*)/
     JSON_CONTAINER = /\A\uFEFF?\s*[\[{]/
-    # Scans JSON text that may not parse, one string literal at a time: a `"key": "value"` pair
-    # (first alternative; the key is group 1, the separator group 2) or any other string literal
-    # (second alternative, consumed whole so a quote inside it never starts a new match and the
-    # scan stays linear even when a regex engine does not memoize, as before Ruby 3.2). A string
-    # ends at its closing quote, or at the end of the text when it was cut off (possibly right
-    # after a backslash).
-    STRING_PAIR = /("(?:[^"\\]|\\.)*")(\s*:\s*)"(?:[^"\\]|\\.)*(?:"|\\?\z)|"(?:[^"\\]|\\.)*(?:"|\\?\z)/m
+    # One JSON string literal; it ends at its closing quote, or at the end of the text when it was
+    # cut off (possibly right after a backslash).
+    STRING_LITERAL = /"(?:[^"\\]|\\.)*(?:"|\\?\z)/m
+    # The leading run of an array's elements that are string literals or bare scalars (numbers,
+    # `true`, `null`); a nested object or array ends the run.
+    ARRAY_ELEMENTS = /(?:\s*(?:#{STRING_LITERAL}|[^\s,"\[\]{}]+)(?:\s*,)?)*/
+    # Scans JSON text that may not parse, one string literal at a time: a `"key": "value"` or
+    # `"key": [` pair (first alternative; the key is group 1, the separator group 2, the leading
+    # elements of an array value group 3) or any other string literal (second alternative,
+    # consumed whole so a quote inside it never starts a new match and the scan stays linear even
+    # when a regex engine does not memoize, as before Ruby 3.2).
+    STRING_PAIR = /("(?:[^"\\]|\\.)*")(\s*:\s*)(?:#{STRING_LITERAL}|\[(#{ARRAY_ELEMENTS}))|#{STRING_LITERAL}/m
 
     def redact(body)
       text = utf8_text(body)
@@ -77,15 +82,22 @@ module Coolhand
     end
 
     # Fallback for JSON text that did not parse: replaces the value of every credential-named
-    # string pair (see BodyRedactor::CREDENTIAL_BODY_KEYS) without needing a valid document.
-    # URL-valued keys and `client_secret` objects are only handled for parsed JSON.
+    # string pair (see BodyRedactor::CREDENTIAL_BODY_KEYS) without needing a valid document, and
+    # the string elements at the start of an array under such a key. URL-valued keys and
+    # `client_secret` objects are only handled for parsed JSON.
     def scrub_credential_strings(text)
       text.gsub(STRING_PAIR) do |pair|
         match = Regexp.last_match
         next pair unless match[1] && credential_key?(match[1])
 
-        "#{match[1]}#{match[2]}#{JSON.generate(BaseInterceptor::REDACTED)}"
+        "#{match[1]}#{match[2]}#{scrubbed_value(match[3])}"
       end
+    end
+
+    # `array_elements` is the captured text after `[` when the value is an array, nil for a string.
+    def scrubbed_value(array_elements)
+      redacted = JSON.generate(BaseInterceptor::REDACTED)
+      array_elements ? "[#{array_elements.gsub(STRING_LITERAL, redacted)}" : redacted
     end
 
     # `quoted_key` is a JSON string literal, so decode it (`"\u0061pi_key"` names `api_key`).
