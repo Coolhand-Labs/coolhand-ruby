@@ -275,13 +275,13 @@ module Coolhand
         puts "💭 Explanation: #{truncated}"
       end
 
-      puts "📤 Sending to: #{@api_endpoint}"
+      log_sending_to
     end
 
     def log_request_info(captured_data)
       return if silent
 
-      puts "\n🎉 LOGGING OpenAI API Call #{@api_endpoint}"
+      puts "\n🎉 LOGGING OpenAI API Call #{display_endpoint}"
 
       if debug_mode?
         puts captured_data
@@ -289,7 +289,18 @@ module Coolhand
         puts request_body_summary(captured_data)
       end
 
-      puts "📤 Sending to: #{@api_endpoint}"
+      log_sending_to
+    end
+
+    # The endpoint as it is shown to a human. `base_url` may carry userinfo or a `?token=` query, and
+    # stdout lands in host logs, so every print goes through here. `api_endpoint` itself stays raw:
+    # the services read it to build real request URLs.
+    def display_endpoint
+      BaseInterceptor.sanitize_url(@api_endpoint)
+    end
+
+    def log_sending_to
+      puts "📤 Sending to: #{display_endpoint}"
     end
 
     def request_body_summary(captured_data)
