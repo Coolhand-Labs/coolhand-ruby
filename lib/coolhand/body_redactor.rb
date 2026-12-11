@@ -65,7 +65,28 @@ module Coolhand
       elsif name == "clientsecret" && value.is_a?(Hash)
         redact_body_node(value, depth + 1, secret_object: true)
       else
-        redact_body_node(value, depth + 1)
+        redact_container(name, value, depth + 1)
+      end
+    end
+
+    def redact_container(name, value, depth)
+      return redact_credential_array(value, depth) if value.is_a?(Array) && CREDENTIAL_BODY_KEYS.include?(name)
+
+      redact_body_node(value, depth)
+    end
+
+    # An Array held under a credential key (`{"api_key": ["sk-1", "sk-2"]}`): its String elements
+    # are the credentials, including in nested Arrays. Other elements (numbers, Hashes) go through
+    # the generic walk so they are still depth-limited and credential-key checked.
+    def redact_credential_array(array, depth)
+      return BaseInterceptor::REDACTED if depth > BaseInterceptor::MAX_BODY_DEPTH
+
+      array.map do |element|
+        case element
+        when String then BaseInterceptor::REDACTED
+        when Array then redact_credential_array(element, depth + 1)
+        else redact_body_node(element, depth + 1)
+        end
       end
     end
 
