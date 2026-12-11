@@ -214,6 +214,45 @@ RSpec.describe Coolhand, if: !LIVE_EXPERIMENTS_URL.empty? do
       expect(result.pagination.per_page).to eq(2)
     end
 
+    it "searches the list with q, and leaves live off the listed arms" do
+      summary = service.list_experiments(per: 1).experiments.first
+      skip "The live client has no experiments to read; this test does not create one." unless summary
+
+      found = service.list_experiments(q: summary[:key].upcase).experiments
+      expect(found.map { |row| row[:id] }).to include(summary[:id])
+      expect(found.flat_map { |row| row[:arms] }).to all(satisfy { |arm| !arm.key?(:live) })
+      expect(service.list_experiments(q: "no-such-experiment-#{SecureRandom.hex(6)}").experiments).to eq([])
+    end
+
+    it "returns each arm's live traffic on the detail view, by id and by key" do
+      summary = service.list_experiments(per: 1).experiments.first
+      skip "The live client has no experiments to read; this test does not create one." unless summary
+
+      [service.get_experiment(summary[:id]), service.get_experiment_by_key(summary[:key])].each do |detail|
+        expect(detail[:arms]).not_to be_empty
+        detail[:arms].each do |arm|
+          live = arm[:live]
+          expect(live[:as_of]).to be_a(String)
+          expect(live[:exposures]).to be_nil.or be_an(Integer)
+          expect(live[:calls]).to be_an(Integer)
+          expect(live[:failures]).to be_an(Integer)
+          [live[:cost], live[:latency_ms]].each do |stat|
+            expect(stat[:n]).to be_an(Integer)
+            expect([stat[:total], stat[:mean], stat[:coverage]]).to all(be_nil.or(be_a(Numeric)))
+          end
+        end
+      end
+    end
+
+    it "filters logs by experiment_key and experiment_arm" do
+      logs = Coolhand.log_service
+      unknown = fresh_key
+
+      expect(logs.search_logs(experiment_key: unknown).logs).to eq([])
+      expect(logs.search_logs(experiment_key: unknown, experiment_arm: "challenger").logs).to eq([])
+      expect(logs.search_logs(experiment_arm: "no-such-arm-#{SecureRandom.hex(6)}").logs).to eq([])
+    end
+
     it "gets an experiment exactly as the server sends it, fields the gem does not document included" do
       key = fresh_key
       registered = register_live_experiment(key)

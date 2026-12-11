@@ -75,7 +75,8 @@ RSpec.describe Coolhand::LogService do
         service.search_logs(
           template_id: "t1", workload_id: "w1", system_prompt_contains: "sys", user_prompt_contains: "usr",
           error_contains: "rate limit", model: "gpt-4o", source_api: "openai", source_api_result: "success",
-          source_application: "app", project_path: "/p", unmatched_only: true, days_back: 7, since: "2026-09-01",
+          source_application: "app", project_path: "/p", experiment_key: "TicketTriage#call/x",
+          experiment_arm: "challenger", unmatched_only: true, days_back: 7, since: "2026-09-01",
           until: "2026-10-01", min_cost: 0.5, order: "cost_desc", include_prompts: true, include_total: true,
           sort: "created_at desc", page: 2, per: 50
         )
@@ -84,11 +85,17 @@ RSpec.describe Coolhand::LogService do
           "template_id" => "t1", "workload_id" => "w1", "system_prompt_contains" => "sys",
           "user_prompt_contains" => "usr", "error_contains" => "rate limit", "model" => "gpt-4o",
           "source_api" => "openai", "source_api_result" => "success", "source_application" => "app",
-          "project_path" => "/p",
+          "project_path" => "/p", "experiment_key" => "TicketTriage#call/x", "experiment_arm" => "challenger",
           "unmatched_only" => "true", "days_back" => "7", "since" => "2026-09-01", "until" => "2026-10-01",
           "min_cost" => "0.5", "order" => "cost_desc", "include_prompts" => "true", "include_total" => "true",
           "q[s]" => "created_at desc", "page" => "2", "per" => "50"
         })
+      end
+
+      it "sends experiment_arm alone, to match that arm in every experiment" do
+        service.search_logs(experiment_arm: "challenger")
+
+        expect(WebMock).to have_requested(:get, endpoint).with(query: { "experiment_arm" => "challenger" })
       end
 
       it "sends min_cost=0 and include_total=false rather than dropping them" do

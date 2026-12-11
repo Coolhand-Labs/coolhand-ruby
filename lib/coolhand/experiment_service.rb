@@ -33,12 +33,14 @@ module Coolhand
     end
 
     # Filters, pagination and errors: docs/experiments.md.
-    def list_experiments(status: nil, origin: nil, kind: nil, workload_id: nil, page: nil, per: nil)
-      query = { status: status, origin: origin, kind: kind, workload_id: workload_id, page: page, per: per }.compact
+    def list_experiments(status: nil, origin: nil, kind: nil, workload_id: nil, q: nil, page: nil, per: nil)
+      query = { status: status, origin: origin, kind: kind, workload_id: workload_id, q: q,
+                page: page, per: per }.compact
       fetch_list(query, ExperimentListResult, :experiments, page: page, per: per)
     end
 
-    # By hashid. Adds `result` (the last evaluation) and `revisions` to the list fields.
+    # By hashid. Adds `result` (the last evaluation), `revisions` and each arm's `live` traffic to the list
+    # fields.
     def get_experiment(id)
       get_json(resource_url(id, "get_experiment: #{BLANK_ID_MESSAGE}"), ERROR_NOUN)
     end
