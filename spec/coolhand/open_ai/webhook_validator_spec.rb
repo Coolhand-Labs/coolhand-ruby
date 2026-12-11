@@ -40,6 +40,8 @@ RSpec.describe Coolhand::OpenAi::WebhookValidator do
   before do
     stub_const("Rails", Class.new)
     allow(Rails).to receive(:logger).and_return(logger)
+    # The once-per-process default-store warning is class-level state; start each example unwarned.
+    described_class.instance_variable_set(:@warned_default_store, false)
   end
 
   describe "#valid?" do
@@ -698,6 +700,98 @@ RSpec.describe Coolhand::OpenAi::WebhookValidator do
 
           expect(logger).to receive(:error).with(a_string_including("redis down"))
           expect { validator.release_claim! }.not_to raise_error
+        end
+      end
+
+      describe "default in-memory store warning" do
+        let(:warning) { /default in-memory webhook_id_store.*single process.*Rails\.cache/m }
+
+        def validate_distinct_webhooks(count)
+          Array.new(count) do |i|
+            id = "wh_warn_#{i}"
+            signature = Base64.strict_encode64(
+              OpenSSL::HMAC.digest(OpenSSL::Digest.new("sha256"), secret_bytes, "#{id}.#{timestamp}.#{payload}")
+            )
+            headers = { "webhook-signature" => "v1,#{signature}", "webhook-timestamp" => timestamp,
+                        "webhook-id" => id }
+            webhook_request = instance_double("hash", headers: headers, raw_post: payload,
+              body: instance_double("IO", read: payload))
+            described_class.new(webhook_request, webhook_secret).valid?
+          end
+        end
+
+        %w[production staging].each do |env_name|
+          context "when Rails.env is #{env_name.inspect} with the default store" do
+            before { allow(Rails).to receive(:env).and_return(env_name) }
+
+            it "warns once across several webhooks" do
+              expect(validate_distinct_webhooks(3)).to eq([true, true, true])
+
+              expect(logger).to have_received(:warn).with(warning).once
+            end
+
+            it "warns once even when replays are rejected" do
+              validator.valid?
+              described_class.new(request, webhook_secret).valid?
+
+              expect(logger).to have_received(:warn).with(warning).once
+            end
+
+            it "keeps request data out of the warning" do
+              validator.valid?
+
+              expect(logger).to have_received(:warn).with(satisfy do |message|
+                [webhook_id, payload, webhook_secret, valid_signature].none? { |secret| message.include?(secret) }
+              end)
+            end
+
+            it "warns again after the once-flag is reset" do
+              validator.valid?
+              described_class.instance_variable_set(:@warned_default_store, false)
+              described_class.new(request, webhook_secret).valid?
+
+              expect(logger).to have_received(:warn).with(warning).twice
+            end
+
+            it "warns only once when threads race" do
+              threads = Array.new(8) { Thread.new { described_class.claim_default_store_warning? } }
+
+              expect(threads.map(&:value).count(true)).to eq(1)
+            end
+          end
+        end
+
+        %w[development test].each do |env_name|
+          it "does not warn when Rails.env is #{env_name.inspect}" do
+            allow(Rails).to receive(:env).and_return(env_name)
+
+            expect(validate_distinct_webhooks(2)).to eq([true, true])
+            expect(logger).not_to have_received(:warn)
+          end
+        end
+
+        it "does not warn with a custom store in production" do
+          allow(Rails).to receive(:env).and_return("production")
+          Coolhand.configuration.webhook_id_store = Class.new { def claim!(_id, _ttl) = true }.new
+
+          expect(validate_distinct_webhooks(2)).to eq([true, true])
+          expect(logger).not_to have_received(:warn)
+        end
+
+        it "does not consume the once-flag in development, so a later production use still warns" do
+          allow(Rails).to receive(:env).and_return("development")
+          validator.valid?
+          allow(Rails).to receive(:env).and_return("production")
+          described_class.new(request, webhook_secret).valid?
+
+          expect(logger).to have_received(:warn).with(warning).once
+        end
+
+        it "never changes the outcome when the warning itself fails" do
+          allow(Rails).to receive(:env).and_return("production")
+          allow(logger).to receive(:warn).and_raise(StandardError, "logger closed")
+
+          expect(validator.valid?).to be true
         end
       end
 
