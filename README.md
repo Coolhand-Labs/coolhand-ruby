@@ -142,6 +142,12 @@ Coolhand.workload_service.search_workloads(include_metrics: true, **window).work
 Coolhand.log_service.search_logs(order: 'cost_desc', min_cost: 1.0, per: 10, **window).logs
 ```
 
+Every workload row carries its dashboard `:url` and a name-derived `:slug`, and `get_workload` fetches one by hashid or slug:
+
+```ruby
+Coolhand.workload_service.get_workload('Super-Agent')[:url] # hashid or slug
+```
+
 See [Reading Workloads →](docs/workload-search.md) and [Reading Logs →](docs/log-search.md).
 
 ## Reading the Help Center
@@ -552,7 +558,7 @@ The monitor handles errors gracefully:
 - Failed API logging attempts are logged to console but don't interrupt your application
 - Invalid API keys will be reported but won't crash your app
 - Network issues are handled with appropriate error messages
-- The read methods (`search_templates`, `get_template`, `list_step_templates`, `get_step_template`, `search_workloads`, `get_realized_savings`, `search_logs`, `get_log`, `failure_summary`, `search_help_articles`, `get_help_article`, `list_help_categories`, `list_experiments`, `get_experiment`, `get_experiment_by_key`), the feedback-link methods, `register_experiment`, `update_experiment` and the `upsert` methods are the exception — they raise `Coolhand::Error` (`Coolhand::HttpError` for non-2xx responses); see [Reading Templates →](docs/template-search.md), [Reading Step Templates →](docs/step-templates.md), [Reading Workloads →](docs/workload-search.md), [Reading Realized Savings →](docs/savings.md), [Reading Logs →](docs/log-search.md), [Linking Feedback →](docs/feedback-links.md), [Declared Workloads →](docs/declared_workloads.md) and [Experiments →](docs/experiments.md)
+- The read methods (`search_templates`, `get_template`, `list_step_templates`, `get_step_template`, `search_workloads`, `get_workload`, `get_realized_savings`, `search_logs`, `get_log`, `failure_summary`, `search_help_articles`, `get_help_article`, `list_help_categories`, `list_experiments`, `get_experiment`, `get_experiment_by_key`), the feedback-link methods, `register_experiment`, `update_experiment` and the `upsert` methods are the exception — they raise `Coolhand::Error` (`Coolhand::HttpError` for non-2xx responses); see [Reading Templates →](docs/template-search.md), [Reading Step Templates →](docs/step-templates.md), [Reading Workloads →](docs/workload-search.md), [Reading Realized Savings →](docs/savings.md), [Reading Logs →](docs/log-search.md), [Linking Feedback →](docs/feedback-links.md), [Declared Workloads →](docs/declared_workloads.md) and [Experiments →](docs/experiments.md)
 
 ## Documentation
 
@@ -560,7 +566,7 @@ The monitor handles errors gracefully:
 - **[Feedback API](docs/feedback.md)** — Full field reference, matching strategies, sentiment values
 - **[Reading Templates](docs/template-search.md)** — Search LLM request templates and fetch a single one, prompt patterns included, using the private API key
 - **[Reading Step Templates](docs/step-templates.md)** — List the skills and recurring steps detected in captured agent sessions, with run and efficiency metrics, using the private API key
-- **[Reading Workloads](docs/workload-search.md)** — List workloads with optional cost and performance metrics over a rolling or explicit time window
+- **[Reading Workloads](docs/workload-search.md)** — List workloads, or fetch one by hashid or slug, with optional cost and performance metrics over a rolling or explicit time window
 - **[Reading Realized Savings](docs/savings.md)** — Fetch the saving realized by switching templates or models, in total and per workload, and join it with workload metrics
 - **[Reading Logs](docs/log-search.md)** — Search logs with per-log cost, filter and sort by cost, and fetch one log with its cost breakdown
 - **[Reading the Help Center](docs/help-center.md)** — Search and read Coolhand's help center articles and list its sections, with no API key required

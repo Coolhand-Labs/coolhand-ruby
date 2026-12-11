@@ -2,13 +2,21 @@
 
 `Coolhand::WorkloadService#search_workloads` lists your workloads, the groups of prompt templates that
 make up one task or agent, optionally with a cost and performance `metrics` rollup per workload. It
-wraps `GET /api/v2/workloads`. It is read-only, and there is no per-workload endpoint.
+wraps `GET /api/v2/workloads`, and `get_workload` wraps `GET /api/v2/workloads/{id}` to fetch one by
+hashid or slug. Both are read-only. To create or rename a workload, see
+[declared_workloads.md](declared_workloads.md).
 
 **Auth:** requires your **private** API key. The public key is write-only on this API and is rejected
 exactly like an invalid key.
 
 **IDs:** a workload's `:id` is its **hashid**, a String. It is what the `workload_id` filter on
 `search_templates` and `search_logs` expects.
+
+**Slugs and URLs:** each workload also has a `:slug`, derived from its name (unique per client,
+case-insensitive), and a `:url`, its canonical dashboard link (the slug is the last segment, e.g.
+`https://coolhandlabs.com/c/<client>/workloads/Super-Agent`). `:slug` is `nil` for a workload the
+server's backfill has not reached yet, and it **changes when the workload is renamed**, so store `:id`
+(or your `key`) rather than the slug. Both are absent from a server that predates slugs.
 
 **Scoping:** the client is always derived from your API key. There is deliberately no `client_id`
 keyword, so passing one raises `ArgumentError`.
@@ -82,6 +90,8 @@ you.
 | field | type | notes |
 |---|---|---|
 | `:id` | String | Hashid. |
+| `:slug` | String or nil | Name-derived. See Slugs and URLs above. |
+| `:url` | String | Dashboard link. |
 | `:name` | String | |
 | `:description` | String or nil | |
 | `:archived`, `:system`, `:merged` | Boolean | |
@@ -102,6 +112,24 @@ The same object `search_templates` returns per template, computed by the same SQ
 tiered pricing, cached-token discounts and reasoning tokens are applied. See
 [Metrics](template-search.md#metrics) for every field.
 
+## `get_workload(id)`
+
+```ruby
+workloads = Coolhand.workload_service
+
+workload = workloads.get_workload("j35494sql6yd")      # by hashid
+same_one = workloads.get_workload("Agent-Engineering") # by slug, case-insensitive
+puts workload[:url]
+```
+
+`id` is the workload's hashid **or its slug**, passed through as the path segment. Nothing is resolved
+client-side, and the case of a slug is sent as given. Archived and system workloads are returned too,
+unlike the list. The result is a Symbol-keyed Hash with the same fields as a `search_workloads` row,
+without `:metrics` or `:templates`. `upsert` takes the `key` only, never a slug.
+
+A blank or non-String `id` raises `Coolhand::Error` before any request. An unknown id or slug, or one
+belonging to another client, is a `404`.
+
 ## Errors
 
 The read methods raise where the write methods log and return `nil`. `Coolhand::HttpError` carries
@@ -110,6 +138,7 @@ The read methods raise where the write methods log and return `nil`. `Coolhand::
 | status | when |
 |---|---|
 | `401` | No API key, an invalid key, or the public key. |
+| `404` | `get_workload` only: no workload with that hashid or slug for this client. |
 | `422` | A bad `days_back`, `since` or `until`. Only checked when `include_metrics` is set. |
 | `504` | An aggregate exceeded the server's statement timeout. Retryable: narrow with `search` or a smaller `per`. |
 
