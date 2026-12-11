@@ -9,13 +9,14 @@ module Coolhand
   # Rows stay plain Symbol-keyed Hashes so a field the server adds later is not dropped in transit.
   WorkloadSearchResult = Struct.new(:workloads, :pagination, keyword_init: true)
 
-  # Lists workloads and upserts them by key. Requires the client's **private** key. There is no per-id
-  # endpoint. See docs/workload-search.md and docs/declared_workloads.md.
+  # Lists and fetches workloads and upserts them by key. Requires the client's **private** key.
+  # See docs/workload-search.md and docs/declared_workloads.md.
   class WorkloadService < ApiService
     include ReadQuery
     include WriteRequests
 
     ERROR_NOUN = "Workload"
+    BLANK_ID_MESSAGE = "get_workload: id must be a non-empty workload hashid"
 
     def initialize
       super("v2/workloads")
@@ -37,6 +38,13 @@ module Coolhand
       }.compact
 
       fetch_list(query, WorkloadSearchResult, :workloads, page: page, per: per)
+    end
+
+    # One workload by hashid, with the fields of a `search_workloads` row except the list-only `:metrics`
+    # and `:templates`. Unfiltered beyond ownership: archived and system workloads are returned too.
+    # Raises {Coolhand::HttpError} (404 for an unknown id or another client's). Details: docs/workload-search.md.
+    def get_workload(id)
+      get_json(resource_url(id, BLANK_ID_MESSAGE), ERROR_NOUN)
     end
 
     # Creates the workload with this `key`, or updates the existing one. The key is immutable; a new
