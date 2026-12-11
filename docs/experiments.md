@@ -41,8 +41,8 @@ experiments.update_experiment(experiment[:id], status: "concluded")
 
 | Method | Endpoint | Notes |
 |---|---|---|
-| `list_experiments(status:, origin:, kind:, workload_id:, page:, per:)` | `GET /api/v2/experiments` | All filters optional. `status`: `running`, `concluded`, `cancelled`. `origin`: `detected`, `bakeoff`, `api`, `admin`, `squishling`. `kind`: `model`, `temperature`, `provider`, `mixed`, `prompt`, `bakeoff`, `custom`. `workload_id` is a hashid. `per` is at most 100 (default 25). Returns an `ExperimentListResult` (`experiments`, `pagination`); pagination is read from the `X-Page`, `X-Per-Page`, `X-Total-Count` and `X-Total-Pages` headers. |
-| `get_experiment(id)` | `GET /api/v2/experiments/{id}` | Adds `result` (the last evaluation: `window`, `metrics`) and `revisions` to the list fields. |
+| `list_experiments(status:, origin:, kind:, workload_id:, q:, page:, per:)` | `GET /api/v2/experiments` | All filters optional. `status`: `running`, `concluded`, `cancelled`. `origin`: `detected`, `bakeoff`, `api`, `admin`, `squishling`. `kind`: `model`, `temperature`, `provider`, `mixed`, `prompt`, `bakeoff`, `custom`. `workload_id` is a hashid. `q` is a case-insensitive substring of the key or name; blank is ignored. `per` is at most 100 (default 25). Returns an `ExperimentListResult` (`experiments`, `pagination`); pagination is read from the `X-Page`, `X-Per-Page`, `X-Total-Count` and `X-Total-Pages` headers. |
+| `get_experiment(id)` | `GET /api/v2/experiments/{id}` | Adds `result` (the last evaluation: `window`, `metrics`), `revisions` and each arm's `live` traffic to the list fields. `result` is `{}` until the first evaluation (see [Reading an evaluation](#reading-an-evaluation)). |
 | `get_experiment_by_key(key)` | `GET /api/v2/experiments/by_key/{key}` | Each `/`-separated part of the key is escaped on its own (`TicketTriage#call/x?` becomes `TicketTriage%23call/x%3F`). A key with an empty, `.` or `..` part (`a/`, `a//b`, `a/../b`) can't be put in that path, so it raises `Coolhand::Error` before any request; read it by id instead. With the public (ingest) key it answers only for experiments Squishling reported, with the status fields alone (see [Should it still run?](#should-it-still-run)), and `404` for any other key. |
 | `register_experiment(key:, name:, arms:, evaluate_at:, hypothesis:, kind:, primary_metric:, started_at:, workload_id:, traffic_mode:, comparator:)` | `POST /api/v2/experiments` | 2-10 `arms`, exactly one with `role: "champion"`. Each arm is a Hash: `key` and `role` (`champion`/`challenger`), and optionally `name`, `template_id`, `template_external_key`. `evaluate_at` is required unless `traffic_mode` is `"shadow"` (see [Shadow tests](#shadow-tests)). Returns the experiment (`201`). |
 | `update_experiment(id, name:, hypothesis:, primary_metric:, evaluate_at:, status:)` | `PATCH /api/v2/experiments/{id}` | Sends only the fields you give. `status: "concluded"` or `"cancelled"` ends a running test; an ended test can't be reopened (`422`). Returns the experiment. |
@@ -67,9 +67,57 @@ isn't JSON.
 | `404` | Unknown id or key, or another client's |
 | `422` | An unknown filter value, an invalid body (`{ "errors": { "field": ["message"] } }`), or reopening an ended test |
 
+### Live traffic per arm
+
+On the detail view (`get_experiment`, `get_experiment_by_key` with the private key, and what
+`register_experiment` and `update_experiment` return) every arm has a `live` Hash: its traffic so far,
+counted from its logs the way the next score will count them. The list does not carry it.
+
+```ruby
+experiments.get_experiment(id)[:arms].each do |arm|
+  live = arm[:live]
+  puts [arm[:key], live[:calls], live[:failures], live[:cost][:mean], live[:latency_ms][:mean],
+        live[:latency_ms][:coverage]].inspect
+end
+```
+
+`live` has `:as_of` (when it was computed), `:exposures` (what Squishling reported for the arm: `nil`
+unless the experiment comes from Squishling, `0` for registered but none received yet),
+`:first_exposure_at` and `:latest_exposure_at` (both nullable), `:calls`, `:failures`, and `:cost` and
+`:latency_ms`, each `{ n:, total:, mean:, coverage: }`. `n` counts successful calls with a price or a
+latency; `total` and `mean` are `nil` when there are none; `coverage` is the share (0 to 1) of the arm's
+successful calls that carry the value, `nil` when there are no successful calls. A low `coverage` means
+the value is not being captured on every call. To list the logs behind an arm, pass its
+`declared.experiment` to `Coolhand.log_service.search_logs(experiment_key:, experiment_arm:)`.
+
 An arm registered without a template is scored on tagged logs: tag its calls with the arm's
 `declared.experiment` value (on the arm in the response), as described under
 [Experiment tags](#experiment-tags-on-captured-logs).
+
+### Reading an evaluation
+
+`result` is `{}` until the first nightly evaluation has run. After that it has the `window` of traffic
+it scored (`{ from:, to: }`) and, in `metrics`, every metric as a Hash of arm key to that arm's score:
+
+```ruby
+experiment = Coolhand.experiment_service.get_experiment(id)
+(experiment[:result][:metrics] || {}).each do |metric, arms|
+  arms.each do |arm, score|
+    puts [metric, arm, score[:value], score[:delta], score[:confidence], score[:p_winner], score[:note]].join(" ")
+  end
+end
+```
+
+Every score has `n`, `value`, `delta` (against the champion), `z`, `confidence` (`0.9`, `0.95`, `0.99`
+or `nil`), `p_winner` (the probability the arm is best) and `note` (why a difference wasn't tested:
+`needs_participants`, `needs_conversions` or `no_variance`). Rate metrics (`correctness_pass_rate`,
+`feedback`, `failures`) add `conversions`; average metrics (`correctness_score`, `cost`, `latency`) add
+`mean` and `stddev`. Besides `confidence`, these can be `nil`: `value` when `n` is 0, `delta` for the
+champion, `z` for the champion or when untested, `p_winner` until every arm has data, and `note`,
+`mean` and `stddev`. Like every key in the body, metric names and arm keys are Symbols, so read an
+arm's score with `result[:metrics][:cost][arm[:key].to_sym]`. Fields the server adds later, on the
+experiment, in `result` or in a score, and enum values the gem doesn't list, are returned as they are,
+so they reach you without a gem update.
 
 ### Shadow tests
 

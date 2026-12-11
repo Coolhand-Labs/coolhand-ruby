@@ -2,7 +2,7 @@
 
 `Coolhand::WorkloadService#search_workloads` lists your workloads, the groups of prompt templates that
 make up one task or agent, optionally with a cost and performance `metrics` rollup per workload. It
-wraps `GET /api/v2/workloads`. It is read-only, and there is no per-workload endpoint.
+wraps `GET /api/v2/workloads`, and `get_workload(id)` fetches one by its hashid. Both are read-only.
 
 **Auth:** requires your **private** API key. The public key is write-only on this API and is rejected
 exactly like an invalid key.
@@ -84,7 +84,12 @@ you.
 | `:id` | String | Hashid. |
 | `:name` | String | |
 | `:description` | String or nil | |
+| `:external_key` | String or nil | The key the workload was declared with; nil if it was not declared by key. |
+| `:reporter` | String or nil | |
 | `:archived`, `:system`, `:merged` | Boolean | |
+| `:maturity` | String or nil | `development`, `maturing`, `stable` or `dormant`; nil until calculated. |
+| `:maturity_override` | String or nil | `development`, `maturing` or `stable`; set in the dashboard and wins over `:maturity`. |
+| `:archive_suggested` | Boolean | True once the workload has been dormant for over a week. |
 | `:template_count` | Integer | Active templates. |
 | `:draft_template_count` | Integer | |
 | `:log_count` | Integer | Every log on any of its templates, all generators, so it can exceed the sum of the templates' own `log_count`. |
@@ -102,6 +107,18 @@ The same object `search_templates` returns per template, computed by the same SQ
 tiered pricing, cached-token discounts and reasoning tokens are applied. See
 [Metrics](template-search.md#metrics) for every field.
 
+## `get_workload(id)`
+
+```ruby
+workload = Coolhand.workload_service.get_workload("j35494sql6yd")
+workload[:name]
+```
+
+`id` is the workload hashid, the `:id` from `search_workloads`. Returns one Hash with the same fields as
+a list row, except there is no `:metrics` or `:templates` (those are list-only). It is not filtered
+beyond ownership: archived and system workloads are returned too. A blank `id`, a non-String or a bare
+`.`/`..` raises `Coolhand::Error` before any request is made.
+
 ## Errors
 
 The read methods raise where the write methods log and return `nil`. `Coolhand::HttpError` carries
@@ -110,7 +127,8 @@ The read methods raise where the write methods log and return `nil`. `Coolhand::
 | status | when |
 |---|---|
 | `401` | No API key, an invalid key, or the public key. |
+| `404` | `get_workload` only. Unknown id, **or** one belonging to another client; existence is not disclosed, so this is never a `403`. |
 | `422` | A bad `days_back`, `since` or `until`. Only checked when `include_metrics` is set. |
-| `504` | An aggregate exceeded the server's statement timeout. Retryable: narrow with `search` or a smaller `per`. |
+| `504` | An aggregate exceeded the server's statement timeout. Retryable: narrow `search_workloads` with `search` or a smaller `per`; `get_workload` has nothing to narrow, so retry as is. |
 
-`Coolhand::Error` covers no API key configured, a transport failure, and a body that is not a JSON array.
+`Coolhand::Error` covers no API key configured, a transport failure, a body that is not a JSON array (or, for `get_workload`, not valid JSON), and a blank `id` passed to `get_workload`.

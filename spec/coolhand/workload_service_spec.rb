@@ -44,9 +44,14 @@ RSpec.describe Coolhand::WorkloadService do
       id: "w7x2mn4qk1zz",
       name: "Support",
       description: nil,
+      external_key: "support",
+      reporter: nil,
       archived: false,
       system: false,
       merged: false,
+      maturity: "stable",
+      maturity_override: nil,
+      archive_suggested: false,
       template_count: 3,
       draft_template_count: 1,
       log_count: 40,
@@ -252,6 +257,73 @@ RSpec.describe Coolhand::WorkloadService do
         expect { service.search_workloads }.to raise_error(Coolhand::Error, /API key is required/)
         expect(WebMock).not_to have_requested(:get, /workloads/)
       end
+    end
+  end
+
+  describe "#get_workload" do
+    let(:detail) { workload.except(:metrics) }
+
+    it "fetches the single resource by hashid" do
+      stub_request(:get, "#{endpoint}/w7x2mn4qk1zz")
+        .to_return(status: 200, body: JSON.generate(detail), headers: { "Content-Type" => "application/json" })
+
+      result = service.get_workload("w7x2mn4qk1zz")
+
+      expect(result).to eq(detail)
+      expect(result).not_to have_key(:metrics)
+    end
+
+    it "sends the private API key and no query" do
+      stub_request(:get, "#{endpoint}/w7x2mn4qk1zz").to_return(status: 200, body: "{}")
+
+      service.get_workload("w7x2mn4qk1zz")
+
+      expect(WebMock).to(have_requested(:get, "#{endpoint}/w7x2mn4qk1zz")
+        .with(headers: { "X-API-Key" => "test-private-key" }) { |req| req.uri.query.nil? })
+    end
+
+    it "escapes an id so it cannot point the request at another resource" do
+      stub_request(:get, %r{/api/v2/workloads/}).to_return(status: 200, body: "{}")
+
+      service.get_workload("../llm_request_logs")
+
+      expect(WebMock).to(have_requested(:get, %r{/api/v2/workloads/}).with do |req|
+        expect(req.uri.path).to eq("/api/v2/workloads/..%2Fllm_request_logs")
+      end)
+    end
+
+    [nil, 42, "", "   ", ".", ".."].each do |bad_id|
+      it "rejects #{bad_id.inspect} before building a request" do
+        expect { service.get_workload(bad_id) }.to raise_error(Coolhand::Error, /non-empty workload hashid/)
+        expect(WebMock).not_to have_requested(:get, /workloads/)
+      end
+    end
+
+    it "carries 401 for a missing, invalid or public key" do
+      stub_request(:get, "#{endpoint}/w7x2mn4qk1zz")
+        .to_return(status: 401, body: JSON.generate({ error: "Invalid API key" }))
+
+      expect { service.get_workload("w7x2mn4qk1zz") }.to raise_error(Coolhand::HttpError) { |e|
+        expect(e.status).to eq(401)
+      }
+    end
+
+    it "carries 404 for an unknown id or one belonging to another client" do
+      stub_request(:get, "#{endpoint}/zzz").to_return(
+        status: 404,
+        body: JSON.generate({ errors: { workload: ["Couldn't find Workload with id = zzz"] } })
+      )
+
+      expect { service.get_workload("zzz") }.to raise_error(Coolhand::HttpError) { |e| expect(e.status).to eq(404) }
+    end
+
+    it "carries 504 on a statement timeout" do
+      stub_request(:get, "#{endpoint}/w7x2mn4qk1zz")
+        .to_return(status: 504, body: JSON.generate({ errors: { system: ["Query timed out"] } }))
+
+      expect { service.get_workload("w7x2mn4qk1zz") }.to raise_error(Coolhand::HttpError) { |e|
+        expect(e.status).to eq(504)
+      }
     end
   end
 

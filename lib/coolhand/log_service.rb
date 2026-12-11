@@ -24,8 +24,9 @@ module Coolhand
     # Filters, cost ordering, error semantics and server behaviour: docs/log-search.md.
     def search_logs(template_id: nil, workload_id: nil, system_prompt_contains: nil, user_prompt_contains: nil,
       error_contains: nil, model: nil, source_api: nil, source_api_result: nil, source_application: nil,
-      project_path: nil, unmatched_only: nil, days_back: nil, since: nil, until: nil, min_cost: nil, order: nil,
-      include_prompts: nil, include_total: nil, sort: nil, page: nil, per: nil)
+      project_path: nil, experiment_key: nil, experiment_arm: nil, unmatched_only: nil, days_back: nil, since: nil,
+      until: nil, min_cost: nil, order: nil, include_prompts: nil, include_total: nil, sort: nil, page: nil,
+      per: nil)
       query = {
         template_id: template_id,
         workload_id: workload_id,
@@ -37,6 +38,8 @@ module Coolhand
         source_api_result: source_api_result,
         source_application: source_application,
         project_path: project_path,
+        experiment_key: experiment_key,
+        experiment_arm: experiment_arm,
         unmatched_only: unmatched_only,
         days_back: days_back,
         **window_params(since, binding.local_variable_get(:until)),
