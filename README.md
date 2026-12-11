@@ -117,6 +117,20 @@ step[:metrics][:notes]
 
 For the parameters, `metrics` fields and errors, see [Reading Step Templates →](docs/step-templates.md).
 
+### Optimizations
+
+`Coolhand.optimization_service` reads the optimizations Coolhand proposes for your workloads and how each one ended, with the same private API key. Completed ones carry `completion_source` and `completed_at`; dismissed ones carry `dismissed_at`.
+
+```ruby
+optimizations = Coolhand.optimization_service
+
+result = optimizations.list_optimizations(status: 'completed', per: 50)
+optimization = optimizations.get_optimization(result.optimizations.first[:id])
+optimization[:completion_source]
+```
+
+For the filters, fields and errors, see [Reading Optimizations →](docs/optimizations.md).
+
 ### Realized savings
 
 `Coolhand.savings_service.get_realized_savings` returns what you saved by switching templates or models, in total and per workload, with the same private API key. It takes no parameters; a `503` means the figure could not be computed right now and is not zero savings.
@@ -571,7 +585,7 @@ The monitor handles errors gracefully:
 - Failed API logging attempts are logged to console but don't interrupt your application
 - Invalid API keys will be reported but won't crash your app
 - Network issues are handled with appropriate error messages
-- The read methods (`search_templates`, `get_template`, `list_step_templates`, `get_step_template`, `search_workloads`, `get_workload`, `get_realized_savings`, `search_logs`, `get_log`, `failure_summary`, `search_help_articles`, `get_help_article`, `list_help_categories`, `search_models`, `get_model`, `list_experiments`, `get_experiment`, `get_experiment_by_key`), the feedback-link methods, `register_experiment`, `update_experiment` and the `upsert` methods are the exception — they raise `Coolhand::Error` (`Coolhand::HttpError` for non-2xx responses); see [Reading Templates →](docs/template-search.md), [Reading Step Templates →](docs/step-templates.md), [Reading Workloads →](docs/workload-search.md), [Reading Realized Savings →](docs/savings.md), [Reading Logs →](docs/log-search.md), [Searching the Model Catalog →](docs/model-catalog.md), [Linking Feedback →](docs/feedback-links.md), [Declared Workloads →](docs/declared_workloads.md) and [Experiments →](docs/experiments.md)
+- The read methods (`search_templates`, `get_template`, `list_step_templates`, `get_step_template`, `list_optimizations`, `get_optimization`, `search_workloads`, `get_workload`, `get_realized_savings`, `search_logs`, `get_log`, `failure_summary`, `search_help_articles`, `get_help_article`, `list_help_categories`, `search_models`, `get_model`, `list_experiments`, `get_experiment`, `get_experiment_by_key`), the feedback-link methods, `register_experiment`, `update_experiment` and the `upsert` methods are the exception — they raise `Coolhand::Error` (`Coolhand::HttpError` for non-2xx responses); see [Reading Templates →](docs/template-search.md), [Reading Step Templates →](docs/step-templates.md), [Reading Optimizations →](docs/optimizations.md), [Reading Workloads →](docs/workload-search.md), [Reading Realized Savings →](docs/savings.md), [Reading Logs →](docs/log-search.md), [Searching the Model Catalog →](docs/model-catalog.md), [Linking Feedback →](docs/feedback-links.md), [Declared Workloads →](docs/declared_workloads.md) and [Experiments →](docs/experiments.md)
 
 ## Documentation
 
@@ -579,6 +593,7 @@ The monitor handles errors gracefully:
 - **[Feedback API](docs/feedback.md)** — Full field reference, matching strategies, sentiment values
 - **[Reading Templates](docs/template-search.md)** — Search LLM request templates and fetch a single one, prompt patterns included, using the private API key
 - **[Reading Step Templates](docs/step-templates.md)** — List the skills and recurring steps detected in captured agent sessions, with run and efficiency metrics, using the private API key
+- **[Reading Optimizations](docs/optimizations.md)** — List optimizations and fetch one, with how it ended (`completion_source`, `completed_at`, `dismissed_at`), using the private API key
 - **[Reading Workloads](docs/workload-search.md)** — List or fetch workloads, with optional cost and performance metrics over a rolling or explicit time window
 - **[Reading Realized Savings](docs/savings.md)** — Fetch the saving realized by switching templates or models, in total and per workload, and join it with workload metrics
 - **[Reading Logs](docs/log-search.md)** — Search logs with per-log cost, filter and sort by cost, and fetch one log with its cost breakdown
