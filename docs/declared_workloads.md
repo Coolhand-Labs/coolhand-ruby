@@ -225,6 +225,7 @@ Coolhand.template_service.upsert(
 ```
 
 - Both are `PUT .../by_key/<key>`: they create the record if the key is new and update it otherwise. The server answers `201` on create and `200` on update; both return the record as a Hash.
+- The returned workload includes `:slug` (name-derived, `nil` until backfilled, changes on rename) and `:url` (the dashboard link). `upsert` takes the `key` only, never a slug; to fetch a workload by slug see [Reading Workloads](workload-search.md#get_workloadid).
 - The key never changes. Calling `upsert` with the same key and a new `name` renames the record, and an update changes only the fields you send.
 - A template needs a `workload` (`{ id: }` or `{ key: }`, sent to the server as `workload_id` / `workload_key`) when it is new. For an existing template, naming a different workload is a `422`.
 - A key may contain `/`, `#`, `:` and other characters; the gem escapes it for the URL.
