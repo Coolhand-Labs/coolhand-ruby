@@ -281,8 +281,14 @@ RSpec.describe Coolhand::WorkloadService do
   end
 
   describe "#get_workload" do
-    let(:json_headers) { { "Content-Type" => "application/json" } }
     let(:detail) { workload.except(:metrics) }
+    let(:json_headers) { { "Content-Type" => "application/json" } }
+
+    it "raises Coolhand::Error, not an encoding error, for an id with invalid UTF-8" do
+      id = (+"ab\xFF").force_encoding("UTF-8")
+
+      expect { service.get_workload(id) }.to raise_error(Coolhand::Error)
+    end
 
     def stub_get(path, body: detail, status: 200)
       stub_request(:get, "#{endpoint}/#{path}")

@@ -698,7 +698,8 @@ RSpec.describe Coolhand::OpenAi::WebhookValidator do
           Coolhand.configuration.webhook_id_store = store
           validator.valid?
 
-          expect(logger).to receive(:error).with(a_string_including("redis down"))
+          # The class only: a store's message can carry its connection string.
+          expect(logger).to receive(:error).with("OpenAI webhook id release failed: StandardError")
           expect { validator.release_claim! }.not_to raise_error
         end
       end

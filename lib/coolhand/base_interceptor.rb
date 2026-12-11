@@ -120,7 +120,7 @@ module Coolhand
     # over-matching (`code` would hit `encoding`, `country_code`). Matched by whole name,
     # case-insensitively: `code` (Azure Functions keys, OAuth authorization codes), `sas` (Azure
     # SAS tokens), and `pwd`/`passwd`, which the `password` substring above does not cover.
-    SENSITIVE_QUERY_PARAM_EXACT_NAMES = %w[code sas pwd passwd pass sid otp].freeze
+    SENSITIVE_QUERY_PARAM_EXACT_NAMES = %w[code sas pwd passwd pass sid otp pw pat].freeze
 
     # Percent-encoded "[REDACTED]", the form the placeholder takes once inside a URL.
     REDACTED_URL_VALUE = "%5BREDACTED%5D"
@@ -146,7 +146,8 @@ module Coolhand
     end
 
     def sanitize_url(url)
-      uri = URI.parse(url)
+      parseable = scrub_invalid_bytes(url)
+      uri = URI.parse(parseable)
       modified = false
 
       if uri.userinfo
@@ -179,8 +180,13 @@ module Coolhand
     rescue URI::InvalidURIError
       # Fail closed: an unparseable URL can't be checked param-by-param, so drop everything
       # that could carry a credential (userinfo, query, fragment) rather than pass it through.
-      stripped = url.to_s.sub(%r{//[^/?#]*@}, "//REDACTED@").split(/[?#]/, 2).first
+      stripped = parseable.to_s.sub(%r{//[^?#]*@}, "//REDACTED@").split(/[?#]/, 2).first.to_s
       redact_matrix_params(stripped, PATH_MATRIX_PARAM_PATTERN)
+    end
+
+    # `URI.parse` and the fallback's `sub` both raise on invalid UTF-8. A valid String is returned as is.
+    def scrub_invalid_bytes(url)
+      url.is_a?(String) && !url.valid_encoding? ? url.scrub : url
     end
 
     def redact_matrix_params(text, pattern)

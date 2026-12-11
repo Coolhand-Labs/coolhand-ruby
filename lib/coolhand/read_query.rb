@@ -35,7 +35,7 @@ module Coolhand
     end
 
     def resource_url(id, blank_message, query = {})
-      raise Error, blank_message unless id.is_a?(String)
+      raise Error, blank_message unless id.is_a?(String) && id.valid_encoding?
 
       trimmed = id.strip
       # A blank id resolves to the index route (bare array, not one record); a bare dot segment

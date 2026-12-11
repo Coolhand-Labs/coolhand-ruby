@@ -355,6 +355,32 @@ RSpec.describe Coolhand::BaseInterceptor do
   end
 
   describe ".sanitize_url" do
+    it "does not raise on nil or an empty URL" do
+      expect { described_class.sanitize_url(nil) }.not_to raise_error
+      expect(described_class.sanitize_url("")).to eq("")
+    end
+
+    it "redacts the pw and pat query params" do
+      sanitized = described_class.sanitize_url("https://example.com/v1?pw=hunter2&pat=ghp_abc&safe=1")
+
+      expect(sanitized).not_to include("hunter2", "ghp_abc")
+      expect(sanitized).to include("safe=1")
+    end
+
+    it "does not raise on invalid UTF-8, and still scrubs userinfo" do
+      url = (+"https://user:pass@example.com/v1?x=\xFF").force_encoding("UTF-8")
+
+      sanitized = nil
+      expect { sanitized = described_class.sanitize_url(url) }.not_to raise_error
+      expect(sanitized).not_to include("pass")
+    end
+
+    it "strips userinfo that contains a slash when the URL cannot be parsed" do
+      sanitized = described_class.sanitize_url("https://user:pa/ss@exa mple.com/v1?x=1")
+
+      expect(sanitized).not_to include("user", "pa/ss")
+    end
+
     it "redacts presigned-URL credential params for AWS SigV4 and Google Cloud storage URLs, " \
        "not just the small fixed list it used to check" do
       aws_url = described_class.sanitize_url(

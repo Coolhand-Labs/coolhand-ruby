@@ -15,6 +15,22 @@ RSpec.describe Coolhand::BodyRedactor do
       expect(redacted["model"]).to eq("gpt-4o")
     end
 
+    it "redacts the key an OpenAI admin or service-account key object returns once" do
+      admin = { "object" => "organization.admin_api_key", "id" => "key_1", "value" => "sk-admin-REAL" }
+      service = { "object" => "organization.project.service_account.api_key", "value" => "sk-svc-REAL" }
+
+      expect(described_class.redact(admin)).to eq(admin.merge("value" => "[REDACTED]"))
+      expect(described_class.redact({ "data" => [service] })).to eq(
+        { "data" => [service.merge("value" => "[REDACTED]")] }
+      )
+    end
+
+    it "leaves a generic value alone when the object is not an API key" do
+      body = { "object" => "chat.completion", "value" => "kept" }
+
+      expect(described_class.redact(body)).to eq(body)
+    end
+
     it "leaves OpenAI's prompt_cache_key and logprob tokens alone" do
       body = { "prompt_cache_key" => "abc", "token" => "Hello" }
 

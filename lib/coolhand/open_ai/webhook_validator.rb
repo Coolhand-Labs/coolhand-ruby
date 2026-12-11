@@ -69,7 +69,7 @@ module Coolhand
         id_store.release!(claimed_id) if id_store.respond_to?(:release!)
       rescue StandardError => e
         # Best effort: a failing store must not stop the caller from rejecting the request.
-        Rails.logger.error("OpenAI webhook id release failed: #{e.message}")
+        Rails.logger.error("OpenAI webhook id release failed: #{e.class.name}")
       end
 
       private
