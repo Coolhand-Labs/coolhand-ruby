@@ -28,6 +28,7 @@ require_relative "coolhand/optimization_feedback_link_service"
 require_relative "coolhand/optimization_service"
 require_relative "coolhand/workload_service"
 require_relative "coolhand/savings_service"
+require_relative "coolhand/apprentice_comparison_service"
 require_relative "coolhand/help_center_service"
 require_relative "coolhand/model_catalog_service"
 require_relative "coolhand/log_service"
@@ -171,6 +172,12 @@ module Coolhand
     # private API key.
     def savings_service
       SavingsService.new
+    end
+
+    # Creates a new ApprenticeComparisonService instance, for comparing a Squishling apprentice with its
+    # Ruby implementation. Needs the private API key.
+    def apprentice_comparison_service
+      ApprenticeComparisonService.new
     end
 
     # Creates a new LogService instance, for reading logs back out of Coolhand. Distinct from
