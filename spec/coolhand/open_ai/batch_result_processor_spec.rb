@@ -24,7 +24,7 @@ RSpec.describe Coolhand::OpenAi::BatchResultProcessor do
 
       it "logs that the batch is still processing and does not process results" do
         allow(client).to receive_message_chain(:batches, :retrieve).and_return(batch_info)
-        expect(Rails.logger).to receive(:info).with(a_string_including("still processing"))
+        expect(Rails.logger).to receive(:info).with("[Interceptor] OpenAI batch batch_abc121 still processing")
         described_class.new(event_data: { "id" => "batch_abc121" }).call
       end
     end
@@ -34,7 +34,8 @@ RSpec.describe Coolhand::OpenAi::BatchResultProcessor do
 
       it "logs the failure error" do
         allow(client).to receive_message_chain(:batches, :retrieve).and_return(batch_info)
-        expect(Rails.logger).to receive(:error).with(a_string_including("failed").and(a_string_including("boom")))
+        expect(Rails.logger).to receive(:error)
+          .with("[Interceptor] OpenAI batch batch_abc122 failed with status failed")
         described_class.new(event_data: { "id" => "batch_abc122" }).call
       end
     end
@@ -160,7 +161,7 @@ RSpec.describe Coolhand::OpenAi::BatchResultProcessor do
         Coolhand.flush(timeout: 2)
 
         expect(logger).to have_received(:error)
-          .with(a_string_including("Failed to process OpenAI batch").and(a_string_including("kaboom")))
+          .with("[Interceptor] Failed to process OpenAI batch results for batch_abc123: StandardError")
       end
 
       it "skips a response item with no matching request custom_id and sends nothing for it" do
@@ -395,7 +396,7 @@ RSpec.describe Coolhand::OpenAi::BatchResultProcessor do
         allow(client).to receive_message_chain(:batches, :retrieve).and_raise(StandardError, "api down")
 
         expect(Rails.logger).to receive(:error)
-          .with(a_string_including("Failed to process OpenAI batch results").and(a_string_including("api down")))
+          .with("[Interceptor] Failed to process OpenAI batch results for batch_abc127: StandardError")
         expect { described_class.new(event_data: { "id" => "batch_abc127" }).call }.not_to raise_error
       end
     end
@@ -423,7 +424,7 @@ RSpec.describe Coolhand::OpenAi::BatchResultProcessor do
         end
 
         expect(Rails.logger).to receive(:error)
-          .with(a_string_including("Failed to send request log").and(a_string_including("wire failure"))).once
+          .with("[Interceptor] Failed to send request log: RuntimeError").once
         described_class.new(event_data: { "id" => "batch_abc128" }).call
         Coolhand.flush(timeout: 2)
 
@@ -445,7 +446,8 @@ RSpec.describe Coolhand::OpenAi::BatchResultProcessor do
 
       it "logs a warning and does not raise" do
         allow(client).to receive_message_chain(:batches, :retrieve).and_return(batch_info)
-        expect(Rails.logger).to receive(:warn).with(a_string_including("Unknown batch status"))
+        expect(Rails.logger).to receive(:warn)
+          .with("[Interceptor] Unknown batch status: some_future_status for batch batch_abc124")
         expect { described_class.new(event_data: { "id" => "batch_abc124" }).call }.not_to raise_error
       end
     end
@@ -741,6 +743,87 @@ RSpec.describe Coolhand::OpenAi::BatchResultProcessor do
       key = wire_raw_requests.first["request_body"]["data_sources"][0]["parameters"]["authentication"]["key"]
 
       expect(key).to eq("[REDACTED]")
+    end
+  end
+
+  describe "what is logged" do
+    let(:canary) { "CANARY-#{SecureRandom.hex(4)}" }
+    let(:lines) { [] }
+    let(:logger) { Object.new }
+
+    before do
+      captured = lines
+      %i[info warn error].each { |level| logger.define_singleton_method(level) { |msg| captured << msg } }
+    end
+
+    def payload_fields
+      { "metadata" => { "secret" => canary }, "errors" => [canary], "error" => { "message" => canary },
+        "request_counts" => { "total" => 1 } }
+    end
+
+    def run(status, extra = {})
+      info = { "id" => "batch_abc1", "status" => status }.merge(payload_fields).merge(extra)
+      allow(client).to receive_message_chain(:batches, :retrieve).and_return(info)
+      described_class.new(event_data: { "id" => "batch_abc1" }.merge(payload_fields)).call
+      Coolhand.flush(timeout: 2)
+    end
+
+    it "logs only the batch id for a still-processing batch" do
+      run("in_progress")
+
+      expect(lines).to eq(["[Interceptor] BatchResultProcessor: batch batch_abc1",
+                           "[Interceptor] OpenAI batch batch_abc1 still processing"])
+    end
+
+    %w[in_progress failed expired cancelled some_future_status].each do |status|
+      it "never logs payload fields for a #{status} batch" do
+        run(status)
+
+        expect(lines).not_to be_empty
+        expect(lines.join("\n")).not_to include(canary)
+      end
+    end
+
+    it "never logs payload fields for a completed batch" do
+      allow(client).to receive_message_chain(:files, :content).and_return("{\"custom_id\": \"#{canary}\"", "[]")
+      run("completed", "input_file_id" => "file-in", "output_file_id" => "file-out",
+        "in_progress_at" => 1_700_000_000, "completed_at" => 1_700_000_005)
+
+      expect(lines.join("\n")).not_to include(canary)
+    end
+
+    it "logs only the exception class when processing raises with a message quoting the payload" do
+      allow(client).to receive_message_chain(:batches, :retrieve).and_raise(JSON::ParserError, "unexpected #{canary}")
+
+      described_class.new(event_data: { "id" => "batch_abc1", "metadata" => canary }).call
+
+      expect(lines.last).to eq("[Interceptor] Failed to process OpenAI batch results for batch_abc1: JSON::ParserError")
+      expect(lines.join("\n")).not_to include(canary)
+    end
+
+    it "logs only the exception class when a batch file download or item send fails" do
+      info = { "id" => "batch_abc1", "status" => "completed", "input_file_id" => "file-in",
+               "output_file_id" => "file-out", "in_progress_at" => 1_700_000_000, "completed_at" => 1_700_000_005 }
+      allow(client).to receive_message_chain(:batches, :retrieve).and_return(info)
+      allow(client).to receive_message_chain(:files, :content).and_raise(IOError, canary)
+
+      described_class.new(event_data: { "id" => "batch_abc1" }).call
+      Coolhand.flush(timeout: 2)
+
+      expect(lines).to include("[Interceptor] Failed to download OpenAI batch results: IOError")
+      expect(lines.join("\n")).not_to include(canary)
+    end
+
+    it "does not quote an invalid batch id or an unexpected status, and keeps control characters out" do
+      bad_id = "batch_x\n[Interceptor] #{canary}\e[31m"
+      described_class.new(event_data: { "id" => bad_id }).call
+      run("bad status\n#{canary}")
+
+      expect(lines.join("\n")).not_to include(canary)
+      expect(lines).to include("[Interceptor] BatchResultProcessor: batch invalid id")
+      expect(lines.grep(/Unknown batch status/))
+        .to eq(["[Interceptor] Unknown batch status: unrecognized for batch batch_abc1"])
+      expect(lines.join).not_to match(/[\e\n]/)
     end
   end
 end

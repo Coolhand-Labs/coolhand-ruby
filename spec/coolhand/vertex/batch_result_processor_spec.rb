@@ -16,7 +16,14 @@ RSpec.describe Coolhand::Vertex::BatchResultProcessor do
 
   describe "#call" do
     context "when batch is pending/running/queued" do
-      let(:batch_info) { { "state" => "JOB_STATE_RUNNING", "displayName" => "batch_x" } }
+      let(:batch_info) do
+        { "name" => "projects/1/locations/us/batchPredictionJobs/3", "state" => "JOB_STATE_RUNNING" }
+      end
+
+      it "logs that the batch is still processing" do
+        expect(Rails.logger).to receive(:info).with("[Interceptor] Vertex batch 3 still processing")
+        described_class.new(batch_info: batch_info).call
+      end
 
       it "does not process completed batch items" do
         processor = described_class.new(batch_info: batch_info)
@@ -66,7 +73,7 @@ RSpec.describe Coolhand::Vertex::BatchResultProcessor do
         Coolhand.flush(timeout: 2)
 
         expect(logger).to have_received(:error)
-          .with(a_string_including("Failed to process Vertex").and(a_string_including("kaboom")))
+          .with("[Interceptor] Failed to process Vertex batch results for 1: StandardError")
       end
 
       it "sends a request log to the API with expected payload shape" do
@@ -355,26 +362,28 @@ RSpec.describe Coolhand::Vertex::BatchResultProcessor do
     context "when batch failed" do
       let(:batch_info) do
         {
+          "name" => "projects/1/locations/us/batchPredictionJobs/77",
           "displayName" => "evals_batch_bad",
           "state" => "JOB_STATE_FAILED",
           "error" => { "message" => "something went wrong" }
         }
       end
 
-      it "logs the failure error" do
+      it "logs the batch id and status, not the error message" do
         expect(Rails.logger).to receive(:error)
-          .with(a_string_including("failed").and(a_string_including("something went wrong")))
+          .with("[Interceptor] Vertex batch 77 failed with status JOB_STATE_FAILED")
         processor = described_class.new(batch_info: batch_info)
         processor.call
       end
 
       context "when error is missing or not a Hash" do
-        let(:batch_info) { { "displayName" => "evals_batch_bad", "state" => "JOB_STATE_FAILED", "error" => nil } }
+        let(:batch_info) do
+          { "name" => "projects/1/locations/us/batchPredictionJobs/77", "state" => "JOB_STATE_FAILED", "error" => nil }
+        end
 
-        it "still logs the batch-failure message (not the generic outer-rescue message from a NoMethodError " \
-           "on nil['message'])" do
+        it "still logs the batch-failure message (not the generic outer-rescue message)" do
           expect(Rails.logger).to receive(:error)
-            .with(a_string_including("Vertex batch for evals_batch_bad failed"))
+            .with(a_string_including("Vertex batch 77 failed"))
           processor = described_class.new(batch_info: batch_info)
           expect { processor.call }.not_to raise_error
         end
@@ -382,13 +391,15 @@ RSpec.describe Coolhand::Vertex::BatchResultProcessor do
     end
 
     context "when handing the completed batch to the log queue raises" do
-      let(:batch_info) { { "displayName" => "batch_z", "state" => "JOB_STATE_SUCCEEDED" } }
+      let(:batch_info) do
+        { "name" => "projects/1/locations/us/batchPredictionJobs/5", "state" => "JOB_STATE_SUCCEEDED" }
+      end
 
       it "logs the failure and does not raise" do
         allow(Coolhand::LogQueue).to receive(:submit).and_raise(StandardError, "queue broke")
 
         expect(Rails.logger).to receive(:error)
-          .with(a_string_including("Failed to process Vertex batch results").and(a_string_including("queue broke")))
+          .with("[Interceptor] Failed to process Vertex batch results for 5: StandardError")
         expect { described_class.new(batch_info: batch_info).call([{ "request" => {}, "response" => {} }]) }
           .not_to raise_error
       end
@@ -410,7 +421,7 @@ RSpec.describe Coolhand::Vertex::BatchResultProcessor do
         item = { "request" => { "input" => "foo" }, "response" => { "output" => "bar" } }
 
         expect(Rails.logger).to receive(:error)
-          .with(a_string_including("Failed to send request log").and(a_string_including("wire failure"))).once
+          .with("[Interceptor] Failed to send request log: RuntimeError").once
         described_class.new(batch_info: batch_info).call([item, item])
         Coolhand.flush(timeout: 2)
 
@@ -419,10 +430,13 @@ RSpec.describe Coolhand::Vertex::BatchResultProcessor do
     end
 
     context "when batch state is unrecognized" do
-      let(:batch_info) { { "displayName" => "batch_y", "state" => "JOB_STATE_SOME_FUTURE_STATE" } }
+      let(:batch_info) do
+        { "name" => "projects/1/locations/us/batchPredictionJobs/9", "state" => "JOB_STATE_SOME_FUTURE_STATE" }
+      end
 
       it "logs a warning and does not raise" do
-        expect(Rails.logger).to receive(:warn).with(a_string_including("Unknown batch status"))
+        expect(Rails.logger).to receive(:warn)
+          .with("[Interceptor] Unknown batch status: JOB_STATE_SOME_FUTURE_STATE for batch 9")
         processor = described_class.new(batch_info: batch_info)
         expect { processor.call }.not_to raise_error
       end
@@ -557,6 +571,77 @@ RSpec.describe Coolhand::Vertex::BatchResultProcessor do
       output = `env -u RUBYOPT -u RUBYLIB -u BUNDLE_GEMFILE #{RbConfig.ruby.shellescape} -e #{script.shellescape} 2>&1`
 
       expect(output).to match(/^ok$/)
+    end
+  end
+
+  describe "what is logged" do
+    let(:canary) { "CANARY-#{SecureRandom.hex(4)}" }
+    let(:lines) { [] }
+    let(:logger) { Object.new }
+    let(:name) { "projects/1/locations/us/batchPredictionJobs/42" }
+
+    before do
+      captured = lines
+      %i[info warn error].each { |level| logger.define_singleton_method(level) { |msg| captured << msg } }
+    end
+
+    def batch_info_for(state, extra = {})
+      { "name" => name, "displayName" => canary, "state" => state, "metadata" => { "secret" => canary },
+        "error" => { "message" => canary }, "labels" => { "k" => canary } }.merge(extra)
+    end
+
+    it "logs only the batch id for a still-processing batch" do
+      described_class.new(batch_info: batch_info_for("JOB_STATE_RUNNING")).call
+
+      expect(lines).to eq(["[Interceptor] BatchResultProcessor: batch 42",
+                           "[Interceptor] Vertex batch 42 still processing"])
+    end
+
+    %w[JOB_STATE_RUNNING JOB_STATE_FAILED JOB_STATE_CANCELLED].each do |state|
+      it "never logs payload fields for a #{state} batch" do
+        described_class.new(batch_info: batch_info_for(state)).call
+
+        expect(lines).not_to be_empty
+        expect(lines.join("\n")).not_to include(canary)
+      end
+    end
+
+    it "never logs payload fields for a succeeded batch, including with a bad name, bad times and bad items" do
+      [name, "projects/x/#{canary}", nil].each do |job_name|
+        described_class.new(batch_info: batch_info_for("JOB_STATE_SUCCEEDED", "name" => job_name)).call([{}])
+        described_class.new(batch_info: batch_info_for("JOB_STATE_SUCCEEDED", "name" => job_name,
+          "startTime" => "2026-01-04T20:16:56Z", "endTime" => "2026-01-04T20:10:00Z")).call([{ "request" => {} }])
+        described_class.new(batch_info: batch_info_for("JOB_STATE_SUCCEEDED", "name" => job_name,
+          "startTime" => canary, "endTime" => canary)).call([{ "request" => {} }])
+      end
+      Coolhand.flush(timeout: 2)
+
+      expect(lines.join("\n")).not_to include(canary)
+    end
+
+    it "logs only the exception class when processing raises with a message quoting the payload" do
+      allow(Coolhand::LogQueue).to receive(:submit).and_raise(JSON::ParserError, "unexpected #{canary}")
+
+      described_class.new(batch_info: batch_info_for("JOB_STATE_SUCCEEDED")).call([])
+
+      expect(lines.last).to eq("[Interceptor] Failed to process Vertex batch results for 42: JSON::ParserError")
+      expect(lines.join("\n")).not_to include(canary)
+    end
+
+    it "does not quote an unexpected state and keeps control characters out" do
+      described_class.new(batch_info: batch_info_for("JOB_STATE_X\n#{canary}\e[31m")).call
+
+      expect(lines.last).to eq("[Interceptor] Unknown batch status: unrecognized for batch 42")
+      expect(lines.join("\n")).not_to include(canary)
+    end
+
+    it "logs 'invalid id' rather than a name that fails the pattern, and survives a non-Hash batch info" do
+      described_class.new(batch_info: batch_info_for("JOB_STATE_RUNNING", "name" => "bad\n#{canary}")).call
+      described_class.new(batch_info: [canary]).call
+
+      expect(lines).to include("[Interceptor] Vertex batch invalid id still processing")
+      expect(lines.last).to eq("[Interceptor] Failed to process Vertex batch results for invalid id: TypeError")
+      expect(lines.join("\n")).not_to include(canary)
     end
   end
 end

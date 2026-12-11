@@ -75,6 +75,8 @@ To match each output line to its request, Coolhand keeps every input item's (cap
 
 The batch ID from the webhook payload and the batch's input/output file IDs are used in calls to the OpenAI API with your `OPENAI_API_KEY`, so they are format-checked first (`batch_...` and `file-...`/`file_...`, letters, digits, `_` and `-` only). An event or batch whose IDs don't match is ignored with an error in `Rails.logger`.
 
+Log lines from `Coolhand::WebhookInterceptor` and `Coolhand::OpenAi::BatchResultProcessor` carry only the batch ID (when it passes that check, otherwise `invalid id`), the batch status (a short token, otherwise `unrecognized`) and, for errors, the exception class. They never include the webhook payload, the batch object, provider error text, or exception messages, since those can quote payload content and go to your log drain.
+
 ## Signature header and secret rotation
 
 The `webhook-signature` header may carry several space-separated signatures (`v1,sigA v1,sigB`), as senders produce while a webhook secret is being rotated. `Coolhand::OpenAi::WebhookValidator` accepts the request if any `v1,` entry matches your secret, comparing each in constant time and ignoring entries with any other version prefix. The timestamp and replay checks below still run, and only after a signature matches.

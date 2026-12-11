@@ -22,7 +22,7 @@ module Coolhand
       end
 
       def call
-        Rails.logger.info("[Interceptor] BatchResultProcessor: #{event_data}")
+        Rails.logger.info("[Interceptor] BatchResultProcessor: batch #{batch_log_id}")
         return unless valid_id?(event_data.is_a?(Hash) ? event_data["id"] : nil, BATCH_ID_PATTERN, "batch")
 
         case batch_info["status"]
@@ -33,12 +33,12 @@ module Coolhand
         when "failed", "expired", "cancelled"
           handle_failed_batch
         when "in_progress", "validating", "finalizing"
-          Rails.logger.info("[Interceptor] OpenAI batch #{event_data} still processing")
+          Rails.logger.info("[Interceptor] OpenAI batch #{batch_log_id} still processing")
         else
-          Rails.logger.warn("[Interceptor] Unknown batch status: #{batch_info['status']} for batch #{event_data}")
+          Rails.logger.warn("[Interceptor] Unknown batch status: #{batch_log_status} for batch #{batch_log_id}")
         end
       rescue StandardError => e
-        Rails.logger.error("[Interceptor] Failed to process OpenAI batch results for #{event_data}: #{e.message}")
+        log_processing_failure(e)
       end
 
       private
@@ -48,7 +48,21 @@ module Coolhand
       def process_completed_batch_logging_errors
         process_completed_batch
       rescue StandardError => e
-        Rails.logger.error("[Interceptor] Failed to process OpenAI batch results for #{event_data}: #{e.message}")
+        log_processing_failure(e)
+      end
+
+      # Class only: a JSON::ParserError or client error message can quote the payload or response.
+      def log_processing_failure(error)
+        Rails.logger.error(BatchLogFields.failure_line("OpenAI", batch_log_id, error))
+      end
+
+      # Only an id that passes BATCH_ID_PATTERN is logged; the status is the payload's own string.
+      def batch_log_id
+        BatchLogFields.id(event_data.is_a?(Hash) ? event_data["id"] : nil, BATCH_ID_PATTERN)
+      end
+
+      def batch_log_status
+        BatchLogFields.status(batch_info["status"])
       end
 
       def process_completed_batch
@@ -68,7 +82,7 @@ module Coolhand
           send_item_log(request_item, response_item, window, line_size) if request_item
         end
 
-        Rails.logger.info("[Interceptor] Successfully processed OpenAI batch #{batch_info['id']}")
+        Rails.logger.info("[Interceptor] Successfully processed OpenAI batch #{batch_log_id}")
       end
 
       # Returns [input_file_id, output_file_id], or nil when either is absent (quietly: a completed
@@ -87,7 +101,7 @@ module Coolhand
         send_complete_request_log(request_item: request_item, response_item: response_item, window: window,
           line_size: line_size)
       rescue StandardError => e
-        Rails.logger.error("[Interceptor] Failed to send request log: #{e.message}")
+        Rails.logger.error("[Interceptor] Failed to send request log: #{BatchLogFields.error_class(e)}")
       end
 
       # What is kept of each input item while the output file is read: only the fields that get
@@ -104,7 +118,7 @@ module Coolhand
         started = batch_info["in_progress_at"]
         completed = batch_info["completed_at"]
         unless [started, completed].all? { |t| t.is_a?(Integer) && t.positive? }
-          Rails.logger.error("[Interceptor] OpenAI batch #{batch_info['id']} has a missing or invalid " \
+          Rails.logger.error("[Interceptor] OpenAI batch #{batch_log_id} has a missing or invalid " \
                              "in_progress_at/completed_at; skipping request log")
           return
         end
@@ -114,15 +128,15 @@ module Coolhand
       end
 
       def warn_inverted_window
-        Rails.logger.warn("[Interceptor] OpenAI batch #{batch_info['id']} has a completed_at before its " \
+        Rails.logger.warn("[Interceptor] OpenAI batch #{batch_log_id} has a completed_at before its " \
                           "in_progress_at; clamping duration_ms to 0")
       end
 
       def valid_id?(value, pattern, label)
         return true if value.is_a?(String) && value.match?(pattern)
 
-        Rails.logger.error("[Interceptor] OpenAI batch has a missing or invalid #{label} ID " \
-                           "(#{value.to_s[0, 100].inspect}); skipping")
+        Rails.logger.error("[Interceptor] OpenAI batch has a missing or invalid #{label} ID; " \
+                           "skipping (batch: #{batch_log_id})")
         false
       end
 
@@ -145,7 +159,7 @@ module Coolhand
       def download_batch_file(file_id)
         client.files.content(id: file_id)
       rescue StandardError => e
-        Rails.logger.error("[Interceptor] Failed to download OpenAI batch results: #{e.message}")
+        Rails.logger.error("[Interceptor] Failed to download OpenAI batch results: #{BatchLogFields.error_class(e)}")
         nil
       end
 
@@ -221,7 +235,7 @@ module Coolhand
 
       # TODO: implement API to handle failed batch results and display errors on dashboard page
       def handle_failed_batch
-        Rails.logger.error("[Interceptor] OpenAI batch #{batch_info['id']} failed: #{batch_info['errors']}")
+        Rails.logger.error("[Interceptor] OpenAI batch #{batch_log_id} failed with status #{batch_log_status}")
       end
     end
   end

@@ -15,6 +15,7 @@ module Coolhand
       # NetHttpInterceptor's intercept/exclude filtering.
       VERTEX_API_BASE_URL = "https://aiplatform.googleapis.com/v1/"
       SOURCE_API = "vertex"
+      BATCH_ID_PATTERN = /\A[A-Za-z0-9_-]{1,128}\z/
       VALID_NAME_PATTERN = %r{\Aprojects/[^/?#\s]+/locations/[^/?#\s]+/batchPredictionJobs/[^/?#\s]+\z}
 
       attr_reader :batch_info, :model
@@ -25,20 +26,20 @@ module Coolhand
       end
 
       def call(batch_results = [])
-        Rails.logger.info("[Interceptor] BatchResultProcessor: #{batch_info}")
+        Rails.logger.info("[Interceptor] BatchResultProcessor: batch #{batch_log_id}")
 
         case batch_info["state"]
         when "JOB_STATE_PENDING", "JOB_STATE_RUNNING", "JOB_STATE_QUEUED"
-          Rails.logger.info("[Interceptor] Vertex batch #{batch_info} still processing")
+          Rails.logger.info("[Interceptor] Vertex batch #{batch_log_id} still processing")
         when "JOB_STATE_SUCCEEDED"
           LogQueue.submit(lane: :batch) { process_completed_batch_logging_errors(batch_results) }
         when "JOB_STATE_FAILED"
           handle_failed_batch
         else
-          Rails.logger.warn("[Interceptor] Unknown batch status: #{batch_info['state']} for batch #{batch_info}")
+          Rails.logger.warn("[Interceptor] Unknown batch status: #{batch_log_status} for batch #{batch_log_id}")
         end
       rescue StandardError => e
-        Rails.logger.error("[Interceptor] Failed to process Vertex batch results for #{batch_info}: #{e.message}")
+        log_processing_failure(e)
       end
 
       private
@@ -48,14 +49,30 @@ module Coolhand
       def process_completed_batch_logging_errors(batch_results)
         process_completed_batch(batch_results)
       rescue StandardError => e
-        Rails.logger.error("[Interceptor] Failed to process Vertex batch results for #{batch_info}: #{e.message}")
+        log_processing_failure(e)
+      end
+
+      # Class only: a JSON::ParserError or client error message can quote the payload or response.
+      def log_processing_failure(error)
+        Rails.logger.error(BatchLogFields.failure_line("Vertex", batch_log_id, error))
+      end
+
+      # The job's id (last segment of its resource name), only when the name passes VALID_NAME_PATTERN
+      # and the segment is a plain token. displayName is free text and is never logged.
+      def batch_log_id
+        name = batch_info.is_a?(Hash) ? batch_info["name"].to_s.sub(%r{\A/+}, "") : ""
+        BatchLogFields.id(name.match?(VALID_NAME_PATTERN) ? name.split("/").last : nil, BATCH_ID_PATTERN)
+      end
+
+      def batch_log_status
+        BatchLogFields.status(batch_info["state"])
       end
 
       def process_completed_batch(batch_results)
         name = batch_info["name"].to_s.sub(%r{\A/+}, "")
         unless name.match?(VALID_NAME_PATTERN)
-          Rails.logger.error("[Interceptor] Vertex batch #{batch_info['displayName']} has a missing or " \
-                             "invalid job resource name (#{batch_info['name'].inspect}); skipping request log")
+          Rails.logger.error("[Interceptor] Vertex batch #{batch_log_id} has a missing or " \
+                             "invalid job resource name; skipping request log")
           return
         end
 
@@ -63,13 +80,13 @@ module Coolhand
           start_time = Time.iso8601(batch_info["startTime"])
           end_time   = Time.iso8601(batch_info["endTime"])
         rescue TypeError, ArgumentError
-          Rails.logger.error("[Interceptor] Vertex batch #{batch_info['displayName']} has a missing or " \
+          Rails.logger.error("[Interceptor] Vertex batch #{batch_log_id} has a missing or " \
                              "invalid startTime/endTime; skipping request log")
           return
         end
 
         if end_time < start_time
-          Rails.logger.warn("[Interceptor] Vertex batch #{batch_info['displayName']} has an endTime before " \
+          Rails.logger.warn("[Interceptor] Vertex batch #{batch_log_id} has an endTime before " \
                             "its startTime; sending request log(s) with duration_ms clamped to 0")
           end_time = start_time
         end
@@ -89,17 +106,17 @@ module Coolhand
         # Coolhand API actually received the log.
         if sent == batch_results.size
           Rails.logger.info("[Interceptor] Dispatched #{sent} result(s) for Vertex batch " \
-                            "#{batch_info['displayName']} for logging")
+                            "#{batch_log_id} for logging")
         else
           Rails.logger.warn("[Interceptor] Dispatched #{sent}/#{batch_results.size} result(s) for Vertex " \
-                            "batch #{batch_info['displayName']} for logging — " \
+                            "batch #{batch_log_id} for logging — " \
                             "#{batch_results.size - sent} item(s) were malformed and skipped")
         end
       end
 
       def send_item_log(batch_item, url:, model:, start_time:, end_time:, duration_ms:)
         unless batch_item.is_a?(Hash) && (batch_item.key?("request") || batch_item.key?("response"))
-          Rails.logger.error("[Interceptor] Vertex batch #{batch_info['displayName']} has a malformed result " \
+          Rails.logger.error("[Interceptor] Vertex batch #{batch_log_id} has a malformed result " \
                              "item (#{batch_item.class}); skipping request log")
           return false
         end
@@ -122,7 +139,7 @@ module Coolhand
         )
         true
       rescue StandardError => e
-        Rails.logger.error("[Interceptor] Failed to send request log: #{e.message}")
+        Rails.logger.error("[Interceptor] Failed to send request log: #{BatchLogFields.error_class(e)}")
         false
       end
 
@@ -141,8 +158,7 @@ module Coolhand
 
       # TODO: implement API to handle failed batch results and display errors on dashboard page
       def handle_failed_batch
-        message = batch_info["error"].is_a?(Hash) ? batch_info["error"]["message"] : batch_info["error"]
-        Rails.logger.error("[Interceptor] Vertex batch for #{batch_info['displayName']} failed: #{message}")
+        Rails.logger.error("[Interceptor] Vertex batch #{batch_log_id} failed with status #{batch_log_status}")
       end
     end
   end
