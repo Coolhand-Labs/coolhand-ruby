@@ -29,6 +29,7 @@ require_relative "coolhand/optimization_service"
 require_relative "coolhand/workload_service"
 require_relative "coolhand/savings_service"
 require_relative "coolhand/help_center_service"
+require_relative "coolhand/model_catalog_service"
 require_relative "coolhand/log_service"
 require_relative "coolhand/experiment_service"
 require_relative "coolhand/webhook_interceptor"
@@ -104,17 +105,18 @@ module Coolhand
     # `FeedbackService#create_feedback(client_unique_id:)` can find them; an invalid one is ignored.
     # `experiment_key:` and `arm:` (with an optional `fingerprint:`) tag the logs with the experiment arm
     # they ran under; an invalid tag is dropped with a warning, never raised. Squishling detects these
-    # three by parameter name, so keep them. See docs/declared_workloads.md.
+    # three by parameter name, so keep them. `pair_id:` joins the tag of a shadow test's baseline and
+    # apprentice calls made for one input. See docs/declared_workloads.md.
     #
     # Example:
     #   Coolhand.with_context(reporter: "squishling", workload: { key: "Parser#call" }) { client.chat(...) }
     def with_context(reporter: nil, workload: nil, template: nil, client_unique_id: nil, experiment_key: nil,
-      arm: nil, fingerprint: nil, &block)
+      arm: nil, fingerprint: nil, pair_id: nil, &block)
       raise ArgumentError, "Coolhand.with_context requires a block" unless block
 
       DeclaredContext.with(reporter: reporter, workload: workload, template: template,
         client_unique_id: client_unique_id, experiment_key: experiment_key, arm: arm, fingerprint: fingerprint,
-        &block)
+        pair_id: pair_id, &block)
     end
 
     # Blocks until log requests and experiment events queued by async logging have been sent, or the
@@ -190,6 +192,13 @@ module Coolhand
     # configured one is sent and lifts the anonymous rate limit.
     def help_center_service
       HelpCenterService.new
+    end
+
+    # Creates a new ModelCatalogService, for searching Coolhand's catalog of LLM models and their pricing.
+    # Needs no API key, but anonymous callers get 1 request per minute per IP; only a configured private key
+    # lifts that, a public key does not.
+    def model_catalog_service
+      ModelCatalogService.new
     end
 
     # Creates a new OptimizationFeedbackLinkService instance, for linking feedback to an

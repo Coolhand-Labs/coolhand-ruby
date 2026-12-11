@@ -58,6 +58,29 @@ RSpec.describe Coolhand, if: LIVE do
       expect { Coolhand.workload_service.search_workloads }
         .to raise_error(Coolhand::HttpError) { |e| expect(e.status).to eq(401) }
     end
+
+    it "gets a workload by id with the same stable fields as its list row" do
+      row = Coolhand.workload_service.search_workloads(per: 1).workloads.first
+
+      workload = Coolhand.workload_service.get_workload(row[:id])
+
+      volatile = %i[log_count last_activity]
+      expect(workload).to include(:external_key, :reporter, :maturity, :maturity_override, :archive_suggested)
+      expect(workload).not_to include(:metrics, :templates)
+      expect(workload.except(*volatile)).to eq(row.except(*volatile))
+    end
+
+    it "raises 404 from get_workload for an unknown id" do
+      expect { Coolhand.workload_service.get_workload("doesnotexist") }
+        .to raise_error(Coolhand::HttpError) { |e| expect(e.status).to eq(404) }
+    end
+
+    it "raises 401 from get_workload for an invalid key" do
+      Coolhand.configuration.api_key = "not-a-real-key"
+
+      expect { Coolhand.workload_service.get_workload("anything") }
+        .to raise_error(Coolhand::HttpError) { |e| expect(e.status).to eq(401) }
+    end
   end
 
   describe "savings" do
