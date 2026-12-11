@@ -23,7 +23,60 @@ RSpec.describe Coolhand::ExperimentService do
       verdict: nil, recommended_arm_key: nil, arms: arms
     }
   end
-  let(:detail) { experiment.merge(result: { window: {}, metrics: {} }, revisions: []) }
+  let(:live) do
+    {
+      as_of: "2026-12-09T14:02:31Z", exposures: 120, first_exposure_at: "2026-12-01T09:20:00Z",
+      latest_exposure_at: "2026-12-09T13:59:12Z", calls: 118, failures: 3,
+      cost: { n: 112, total: 0.4704, mean: 0.0042, coverage: 0.9739 },
+      latency_ms: { n: 115, total: 212_750, mean: 1850, coverage: 1 }
+    }
+  end
+  let(:detail) do
+    experiment.merge(result: {}, revisions: [],
+      arms: arms.map { |arm| arm.merge(live: live) })
+  end
+  # A real evaluated show response for a two-arm test (issue #270).
+  let(:evaluated) do
+    {
+      window: { from: "2026-12-04T14:02:30Z", to: "2026-12-09T14:02:31Z" },
+      metrics: {
+        correctness_pass_rate: {
+          champion: rate(400, 352, 0.88, p_winner: 0.7879),
+          challenger: rate(380, 327, 0.860526, z: -0.81, delta: -0.019474, p_winner: 0.2121)
+        },
+        feedback: {
+          champion: rate(120, 96, 0.8, p_winner: 0.6935),
+          challenger: rate(110, 85, 0.772727, z: -0.505, delta: -0.027273, p_winner: 0.3065)
+        },
+        failures: {
+          champion: rate(400, 6, 0.015, p_winner: 0.419),
+          challenger: rate(380, 5, 0.013158, z: -0.218, delta: -0.001842, p_winner: 0.581)
+        },
+        correctness_score: {
+          champion: average(400, 4.4, 0.7, p_winner: 0.9676),
+          challenger: average(380, 4.3, 0.8, z: -1.854, delta: -0.1, p_winner: 0.0324, confidence: 0.9)
+        },
+        cost: {
+          champion: average(394, 0.0042, 0.0011, p_winner: 0.0),
+          challenger: average(375, 0.0009, 0.0003, z: -57.35, delta: -0.0033, p_winner: 1.0, confidence: 0.99)
+        },
+        latency: {
+          champion: average(394, 1850.0, 420.0, p_winner: 0.0),
+          challenger: average(375, 910.0, 260.0, z: -37.511, delta: -940.0, p_winner: 1.0, confidence: 0.99)
+        }
+      }
+    }
+  end
+
+  def rate(n, conversions, value, **rest)
+    { n: n, conversions: conversions, value: value, z: nil, delta: nil, p_winner: nil, confidence: nil, note: nil,
+      **rest }
+  end
+
+  def average(n, mean, stddev, **rest)
+    { n: n, mean: mean, stddev: stddev, value: mean, z: nil, delta: nil, p_winner: nil, confidence: nil, note: nil,
+      **rest }
+  end
 
   before do
     Coolhand.configure do |config|
@@ -55,6 +108,23 @@ RSpec.describe Coolhand::ExperimentService do
         has_next_page: false, has_prev_page: true)
     end
 
+    it "sends q to search the key and name alongside the other filters" do
+      stub = stub_request(:get, endpoint).with(query: { q: "checkout copy", status: "running" })
+        .to_return(status: 200, body: [experiment].to_json, headers: json_headers)
+
+      expect(service.list_experiments(q: "checkout copy", status: "running").experiments).to eq([experiment])
+      expect(stub).to have_been_requested
+    end
+
+    it "leaves live off the listed arms" do
+      stub_request(:get, endpoint).to_return(status: 200, body: [experiment].to_json, headers: json_headers)
+
+      arms = service.list_experiments.experiments.flat_map { |row| row[:arms] }
+
+      expect(arms).not_to be_empty
+      expect(arms).to all(satisfy { |arm| !arm.key?(:live) })
+    end
+
     it "sends no query for no filters" do
       stub = stub_request(:get, endpoint).to_return(status: 200, body: "[]", headers: json_headers)
 
@@ -64,12 +134,22 @@ RSpec.describe Coolhand::ExperimentService do
 
     it "raises an HttpError carrying the status and errors for an unknown filter value" do
       stub_request(:get, endpoint).with(query: { status: "paused" })
-        .to_return(status: 422, body: { errors: { status: ["is not included in the list"] } }.to_json)
+        .to_return(status: 422, body: { errors: { status: ["must be one of: running, concluded, cancelled"] } }.to_json)
 
       expect { service.list_experiments(status: "paused") }.to raise_error(Coolhand::HttpError) { |e|
         expect(e.status).to eq(422)
         expect(JSON.parse(e.body)["errors"]).to have_key("status")
       }
+    end
+
+    it "returns rows with fields and enum values it does not know unchanged" do
+      row = experiment.merge(kind: "shadow", primary_metric: "agreement_rate", verdict: "ready_to_promote",
+        assessment: { opinion: "keep_running" })
+      stub_request(:get, endpoint).to_return(status: 200, body: [row].to_json, headers: json_headers)
+
+      experiments = service.list_experiments.experiments
+      expect(experiments).to eq([row])
+      expect(experiments.first[:kind]).to eq("shadow")
     end
 
     it "raises a 401 HttpError for the public key" do
@@ -93,10 +173,105 @@ RSpec.describe Coolhand::ExperimentService do
       expect(service.get_experiment("e7x2mn4qk1zz")).to eq(detail)
     end
 
-    it "raises a 404 HttpError for an unknown or another client's id" do
-      stub_request(:get, "#{endpoint}/nope").to_return(status: 404, body: { error: "Not found" }.to_json)
+    it "returns each arm's live traffic with its nullable fields" do
+      stub_request(:get, "#{endpoint}/e7x2mn4qk1zz").to_return(status: 200, body: detail.to_json)
 
-      expect { service.get_experiment("nope") }.to raise_error(Coolhand::HttpError) { |e| expect(e.status).to eq(404) }
+      expect(service.get_experiment("e7x2mn4qk1zz")[:arms].first[:live]).to eq(live)
+    end
+
+    it "keeps null live fields as nil and zero exposures as 0" do
+      empty = { as_of: live[:as_of], exposures: nil, first_exposure_at: nil, latest_exposure_at: nil, calls: 0,
+                failures: 0, cost: { n: 0, total: nil, mean: nil, coverage: nil },
+                latency_ms: { n: 0, total: nil, mean: nil, coverage: nil } }
+      body = detail.merge(arms: [arms.first.merge(live: empty), arms.last.merge(live: live.merge(exposures: 0))])
+      stub_request(:get, "#{endpoint}/e7x2mn4qk1zz").to_return(status: 200, body: body.to_json)
+
+      first, second = service.get_experiment("e7x2mn4qk1zz")[:arms].map { |arm| arm[:live] }
+
+      expect(first).to eq(empty)
+      expect(first[:exposures]).to be_nil
+      expect(first[:cost][:coverage]).to be_nil
+      expect(second[:exposures]).to eq(0)
+    end
+
+    it "keeps live fields the SDK does not know" do
+      extra = live.merge(p95_ms: 4100, cost: live[:cost].merge(currency: "USD"))
+      body = detail.merge(arms: [arms.first.merge(live: extra)])
+      stub_request(:get, "#{endpoint}/e7x2mn4qk1zz").to_return(status: 200, body: body.to_json)
+
+      expect(service.get_experiment("e7x2mn4qk1zz")[:arms].first[:live]).to eq(extra)
+    end
+
+    it "returns the evaluation with each metric scored per arm" do
+      stub_request(:get, "#{endpoint}/e7x2mn4qk1zz").to_return(status: 200,
+        body: detail.merge(result: evaluated, evaluated_at: "2026-12-09T14:02:31Z", verdict: "equivalent").to_json)
+
+      result = service.get_experiment("e7x2mn4qk1zz")[:result]
+
+      expect(result).to eq(evaluated)
+      expect(result[:window]).to eq(from: "2026-12-04T14:02:30Z", to: "2026-12-09T14:02:31Z")
+      expect(result[:metrics].keys)
+        .to contain_exactly(:correctness_pass_rate, :feedback, :failures, :correctness_score, :cost, :latency)
+      base = %i[n value delta z confidence p_winner note]
+      result[:metrics].slice(:correctness_pass_rate, :feedback, :failures).each_value do |arms|
+        expect(arms.values.map(&:keys)).to all(match_array(base + [:conversions]))
+      end
+      result[:metrics].slice(:correctness_score, :cost, :latency).each_value do |arms|
+        expect(arms.values.map(&:keys)).to all(match_array(base + %i[mean stddev]))
+      end
+      expect(result.dig(:metrics, :correctness_pass_rate, :champion, :conversions)).to eq(352)
+      expect(result.dig(:metrics, :cost, :challenger)).to include(mean: 0.0009, stddev: 0.0003, confidence: 0.99,
+        p_winner: 1.0)
+    end
+
+    it "returns an empty result for an experiment not evaluated yet" do
+      stub_request(:get, "#{endpoint}/e7x2mn4qk1zz").to_return(status: 200, body: detail.to_json)
+
+      result = service.get_experiment("e7x2mn4qk1zz")[:result]
+
+      expect(result).to eq({})
+      expect(result.values_at(:window, :metrics)).to eq([nil, nil])
+    end
+
+    it "keeps fields the definition does not declare, at every level" do
+      body = detail.merge(
+        assessment: { opinion: "keep_running" },
+        result: evaluated.merge(
+          checks: [{ name: "sample_ratio", ok: true }],
+          metrics: evaluated[:metrics].merge(
+            cost: { champion: evaluated.dig(:metrics, :cost, :champion).merge(interval: [0.0041, 0.0043]) },
+            agreement_rate: { challenger: { n: 12, value: 0.75 } }
+          )
+        )
+      )
+      stub_request(:get, "#{endpoint}/e7x2mn4qk1zz").to_return(status: 200, body: body.to_json)
+
+      experiment = service.get_experiment("e7x2mn4qk1zz")
+
+      expect(experiment).to eq(body)
+      expect(experiment[:assessment]).to eq(opinion: "keep_running")
+      expect(experiment.dig(:result, :checks)).to eq([{ name: "sample_ratio", ok: true }])
+      expect(experiment.dig(:result, :metrics, :cost, :champion, :interval)).to eq([0.0041, 0.0043])
+      expect(experiment.dig(:result, :metrics, :agreement_rate, :challenger, :value)).to eq(0.75)
+    end
+
+    it "does not reject enum values it does not know" do
+      body = detail.merge(kind: "shadow", primary_metric: "agreement_rate", verdict: "promote")
+      stub_request(:get, "#{endpoint}/e7x2mn4qk1zz").to_return(status: 200, body: body.to_json)
+
+      experiment = service.get_experiment("e7x2mn4qk1zz")
+      expect(experiment).to eq(body)
+      expect(experiment[:kind]).to eq("shadow")
+    end
+
+    it "raises a 404 HttpError for an unknown or another client's id" do
+      stub_request(:get, "#{endpoint}/nope").to_return(status: 404,
+        body: { errors: { experiment: ["Couldn't locate the Experiment record"] } }.to_json)
+
+      expect { service.get_experiment("nope") }.to raise_error(Coolhand::HttpError) { |e|
+        expect(e.status).to eq(404)
+        expect(JSON.parse(e.body)).to eq("errors" => { "experiment" => ["Couldn't locate the Experiment record"] })
+      }
     end
 
     it "refuses a blank or dot id before any request" do
@@ -152,6 +327,24 @@ RSpec.describe Coolhand::ExperimentService do
             "arms" => [{ "key" => "control", "role" => "champion", "template_id" => "t1" },
                        { "key" => "short", "role" => "challenger" }]
           }
+        }
+      end).to have_been_requested
+    end
+
+    it "registers a shadow test with a comparator and no evaluation date" do
+      stub = stub_request(:post, endpoint).to_return(status: 201, body: detail.to_json)
+      arms = [{ key: "baseline", role: "champion", template_external_key: "Support#answer" },
+              { key: "apprentice", role: "challenger" }]
+
+      service.register_experiment(key: "support/haiku", name: "Haiku shadows Sonnet", arms: arms,
+        traffic_mode: "shadow", comparator: { type: "fields", fields: ["label"] })
+
+      expect(stub.with do |request|
+        JSON.parse(request.body)["experiment"] == {
+          "key" => "support/haiku", "name" => "Haiku shadows Sonnet", "traffic_mode" => "shadow",
+          "comparator" => { "type" => "fields", "fields" => ["label"] },
+          "arms" => [{ "key" => "baseline", "role" => "champion", "template_external_key" => "Support#answer" },
+                     { "key" => "apprentice", "role" => "challenger" }]
         }
       end).to have_been_requested
     end

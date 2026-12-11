@@ -45,6 +45,11 @@ module Coolhand
       url_with_query("#{api_endpoint}/#{escape_path_segment(trimmed)}", query)
     end
 
+    # Nil, empty and whitespace-only values are treated as not given.
+    def omitted?(value)
+      value.nil? || value.to_s.strip.empty?
+    end
+
     def url_with_query(url, query)
       uri = URI.parse(url)
       uri.query = URI.encode_www_form(query) unless query.empty?

@@ -2,8 +2,8 @@
 
 `Coolhand::WorkloadService#search_workloads` lists your workloads, the groups of prompt templates that
 make up one task or agent, optionally with a cost and performance `metrics` rollup per workload. It
-wraps `GET /api/v2/workloads`, and `get_workload` wraps `GET /api/v2/workloads/{id}` to fetch one by
-hashid or slug. Both are read-only. To create or rename a workload, see
+wraps `GET /api/v2/workloads`, and `get_workload(id)` fetches one by its hashid or slug (`GET
+/api/v2/workloads/{id}`). Both are read-only. To create or rename a workload, see
 [declared_workloads.md](declared_workloads.md).
 
 **Auth:** requires your **private** API key. The public key is write-only on this API and is rejected
@@ -94,7 +94,12 @@ you.
 | `:url` | String | Dashboard link. |
 | `:name` | String | |
 | `:description` | String or nil | |
+| `:external_key` | String or nil | The key the workload was declared with; nil if it was not declared by key. |
+| `:reporter` | String or nil | |
 | `:archived`, `:system`, `:merged` | Boolean | |
+| `:maturity` | String or nil | `development`, `maturing`, `stable` or `dormant`; nil until calculated. |
+| `:maturity_override` | String or nil | `development`, `maturing` or `stable`; set in the dashboard and wins over `:maturity`. |
+| `:archive_suggested` | Boolean | True once the workload has been dormant for over a week. |
 | `:template_count` | Integer | Active templates. |
 | `:draft_template_count` | Integer | |
 | `:log_count` | Integer | Every log on any of its templates, all generators, so it can exceed the sum of the templates' own `log_count`. |
@@ -115,20 +120,17 @@ tiered pricing, cached-token discounts and reasoning tokens are applied. See
 ## `get_workload(id)`
 
 ```ruby
-workloads = Coolhand.workload_service
-
-workload = workloads.get_workload("j35494sql6yd")      # by hashid
-same_one = workloads.get_workload("Agent-Engineering") # by slug, case-insensitive
-puts workload[:url]
+workload = Coolhand.workload_service.get_workload("j35494sql6yd")      # by hashid
+same_one = Coolhand.workload_service.get_workload("Agent-Engineering") # by slug, case-insensitive
+workload[:url]
 ```
 
-`id` is the workload's hashid **or its slug**, passed through as the path segment. Nothing is resolved
-client-side, and the case of a slug is sent as given. Archived and system workloads are returned too,
-unlike the list. The result is a Symbol-keyed Hash with the same fields as a `search_workloads` row,
-without `:metrics` or `:templates`. `upsert` takes the `key` only, never a slug.
-
-A blank or non-String `id` raises `Coolhand::Error` before any request. An unknown id or slug, or one
-belonging to another client, is a `404`.
+`id` is the workload's hashid (the `:id` from `search_workloads`) **or its slug**, passed through as
+one escaped path segment. Nothing is resolved client-side, and the case of a slug is sent as given.
+Returns one Hash with the same fields as a list row, including `:slug` and `:url`, except there is no
+`:metrics` or `:templates` (those are list-only). It is not filtered beyond ownership: archived and
+system workloads are returned too. A blank `id`, a non-String or a bare `.`/`..` raises
+`Coolhand::Error` before any request is made. `upsert` takes the `key` only, never a slug.
 
 ## Errors
 
@@ -138,8 +140,8 @@ The read methods raise where the write methods log and return `nil`. `Coolhand::
 | status | when |
 |---|---|
 | `401` | No API key, an invalid key, or the public key. |
-| `404` | `get_workload` only: no workload with that hashid or slug for this client. |
+| `404` | `get_workload` only. Unknown hashid or slug, **or** one belonging to another client; existence is not disclosed, so this is never a `403`. |
 | `422` | A bad `days_back`, `since` or `until`. Only checked when `include_metrics` is set. |
-| `504` | An aggregate exceeded the server's statement timeout. Retryable: narrow with `search` or a smaller `per`. |
+| `504` | An aggregate exceeded the server's statement timeout. Retryable: narrow `search_workloads` with `search` or a smaller `per`; `get_workload` has nothing to narrow, so retry as is. |
 
-`Coolhand::Error` covers no API key configured, a transport failure, and a body that is not a JSON array.
+`Coolhand::Error` covers no API key configured, a transport failure, a body that is not a JSON array (or, for `get_workload`, not valid JSON), and a blank `id` passed to `get_workload`.

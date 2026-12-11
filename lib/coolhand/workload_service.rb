@@ -40,10 +40,12 @@ module Coolhand
       fetch_list(query, WorkloadSearchResult, :workloads, page: page, per: per)
     end
 
-    # `id` is the hashid or the slug (case-insensitive), passed through as the path segment and never
-    # resolved client-side. A slug changes when the workload is renamed, so keep the hashid. Archived and
-    # system workloads are returned too. Same fields as a `search_workloads` row, without `:metrics` or
-    # `:templates`. A 404 is an unknown id or slug, or another client's. See docs/workload-search.md.
+    # One workload by hashid or slug (case-insensitive), passed through as the path segment and never
+    # resolved client-side. A slug changes when the workload is renamed, so keep the hashid. Returns the
+    # fields of a `search_workloads` row (including `:slug` and `:url`, both optional) except the list-only
+    # `:metrics` and `:templates`. Unfiltered beyond ownership: archived and system workloads are returned
+    # too. Raises {Coolhand::HttpError} (404 for an unknown id or slug, or another client's).
+    # Details: docs/workload-search.md.
     def get_workload(id)
       get_json(resource_url(id, BLANK_ID_MESSAGE), ERROR_NOUN)
     end
