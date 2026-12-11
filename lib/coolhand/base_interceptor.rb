@@ -120,7 +120,7 @@ module Coolhand
     # over-matching (`code` would hit `encoding`, `country_code`). Matched by whole name,
     # case-insensitively: `code` (Azure Functions keys, OAuth authorization codes), `sas` (Azure
     # SAS tokens), and `pwd`/`passwd`, which the `password` substring above does not cover.
-    SENSITIVE_QUERY_PARAM_EXACT_NAMES = %w[code sas pwd passwd pass sid otp].freeze
+    SENSITIVE_QUERY_PARAM_EXACT_NAMES = %w[code sas pwd passwd pass sid otp pw pat].freeze
 
     # Percent-encoded "[REDACTED]", the form the placeholder takes once inside a URL.
     REDACTED_URL_VALUE = "%5BREDACTED%5D"
@@ -146,6 +146,7 @@ module Coolhand
     end
 
     def sanitize_url(url)
+      url = url.scrub if url.is_a?(String) && !url.valid_encoding?
       uri = URI.parse(url)
       modified = false
 
@@ -179,7 +180,7 @@ module Coolhand
     rescue URI::InvalidURIError
       # Fail closed: an unparseable URL can't be checked param-by-param, so drop everything
       # that could carry a credential (userinfo, query, fragment) rather than pass it through.
-      stripped = url.to_s.sub(%r{//[^/?#]*@}, "//REDACTED@").split(/[?#]/, 2).first
+      stripped = url.to_s.sub(%r{//[^?#]*@}, "//REDACTED@").split(/[?#]/, 2).first
       redact_matrix_params(stripped, PATH_MATRIX_PARAM_PATTERN)
     end
 

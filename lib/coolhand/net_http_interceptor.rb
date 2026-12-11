@@ -172,9 +172,9 @@ module Coolhand
           request_id: request_id,
           method: req.method,
           url: url,
-          request_headers: BaseInterceptor.sanitize_headers(req),
+          request_headers: req,
           request_body: request_body,
-          response_headers: BaseInterceptor.sanitize_headers(logged_response),
+          response_headers: logged_response,
           response_body: response_body,
           status_code: status_code,
           start_time: start_time,
@@ -245,6 +245,7 @@ module Coolhand
       end
 
       def should_capture?
+        return false unless Coolhand.configuration.enabled
         return true if Coolhand.configuration.debug_mode
 
         override = Thread.current[:coolhand_capture_override]

@@ -205,13 +205,13 @@ RSpec.describe Coolhand::NetHttpInterceptor, "chunked body_stream capture" do # 
     end
   end
 
-  it "puts the host's stream back even when building the log entry fails" do
+  it "puts the host's stream back, and does not break the host's request, when building the log entry fails" do
     stream = StringIO.new('{"a":1}')
     req = chunked_post(stream)
     served = serve_one_chunked_request
     allow(Coolhand::BaseInterceptor).to receive(:sanitize_headers).and_raise("boom")
 
-    expect { http_class.new("127.0.0.1", port).request(req) }.to raise_error("boom")
+    expect { http_class.new("127.0.0.1", port).request(req) }.not_to raise_error
     served.join
 
     expect(req.body_stream).to equal(stream)

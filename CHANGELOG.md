@@ -25,6 +25,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Coolhand.configuration.inspect` no longer prints credentials embedded in a self-hosted `base_url` (`https://user:pass@host`), sensitive query parameters or fragments (([#252](https://github.com/Coolhand-Labs/coolhand-ruby/pull/252)), thanks @snehaapratap). It now prints the URL scrubbed the same way request URLs are. If scrubbing ever raises, `base_url` prints as `"[REDACTED]"` instead of raising inside an error handler or debugger ([#269](https://github.com/Coolhand-Labs/coolhand-ruby/pull/269)). `config.base_url` itself is unchanged, so requests still go to the configured endpoint.
 - The `Sending to:` and `LOGGING OpenAI API Call` lines Coolhand prints to stdout no longer show a `base_url` with userinfo or a `?token=` query ([#261](https://github.com/Coolhand-Labs/coolhand-ruby/pull/261)). Until now they went to host logs and log drains unless `silent` was set. The real request URL is unchanged.
 
+- Hardening from the release red-team (no PR):
+  - Request and response bodies now redact the `value` of an OpenAI admin or service-account key object (`organization.admin_api_key`, `organization.project.service_account.api_key`), which returns the real key once.
+  - `config.enabled = false` set after `Coolhand.configure` now stops capture. Before, only `configure` and `Coolhand.capture` read it, so requests were still logged even though `docs/configuration.md` names it as a way to turn capture off. It now wins over `with_capture` and `debug_mode`.
+  - `p service` / `pp service` on a Coolhand API service no longer prints `base_url` userinfo or a `?token=` query.
+  - URL scrubbing no longer raises on invalid UTF-8, and its fallback for unparseable URLs now also strips userinfo that contains a `/`. The query parameters `pw` and `pat` are redacted.
+  - The ids, feedback explanation and workload id Coolhand prints to stdout are stripped of control characters, so end-user feedback text can't forge log lines.
+  - An error while building a log entry's sanitized headers can no longer replace the host's own response.
+
 ### Documentation
 - `docs/configuration.md` has a new "URL Redaction" section ([#264](https://github.com/Coolhand-Labs/coolhand-ruby/pull/264)): what is scrubbed from every logged URL, and the limit that path segments are logged as received, so a credential placed in the URL path is not detected. Move it to a header or a `key`/`token` query parameter, or exclude the endpoint with `exclude_api_patterns`.
 

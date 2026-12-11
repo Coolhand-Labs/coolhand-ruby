@@ -35,6 +35,13 @@ module Coolhand
 
     attr_reader :api_endpoint
 
+    # Keeps `p service` from printing `base_url` userinfo or a `?token=` query.
+    def inspect
+      "#<#{self.class} api_endpoint=#{display_endpoint.inspect}>"
+    rescue StandardError
+      "#<#{self.class}>"
+    end
+
     def initialize(endpoint = "v2/llm_request_logs")
       @api_endpoint = "#{base_url}/#{endpoint}"
     end
@@ -148,7 +155,7 @@ module Coolhand
       else
         result = send_request(payload, "✅ Successfully logged to API", background: LogQueue.worker_thread?)
 
-        puts "✅ Successfully logged to API with ID: #{result[:id]}" if result && !silent
+        puts "✅ Successfully logged to API with ID: #{strip_control_characters(result[:id])}" if result && !silent
 
         log_separator
         result
@@ -252,12 +259,14 @@ module Coolhand
     # For the success message; "" when the feedback has no identifier.
     def feedback_identifier(feedback)
       field, value = feedback_match(feedback)
-      field ? "(#{FEEDBACK_ID_LABELS[field]}: #{value})" : ""
+      field ? "(#{FEEDBACK_ID_LABELS[field]}: #{strip_control_characters(value)})" : ""
     end
 
     def feedback_announcement(feedback)
       field, value = feedback_match(feedback)
-      field ? "\n📝 CREATING FEEDBACK for #{FEEDBACK_ID_LABELS[field]}: #{value}" : "\n📝 CREATING FEEDBACK"
+      return "\n📝 CREATING FEEDBACK" unless field
+
+      "\n📝 CREATING FEEDBACK for #{FEEDBACK_ID_LABELS[field]}: #{strip_control_characters(value)}"
     end
 
     def log_feedback_info(feedback)
@@ -267,10 +276,10 @@ module Coolhand
 
       puts "💬 Sentiment: #{feedback[:sentiment]}" if feedback[:sentiment]
 
-      puts "🔗 Workload: #{feedback[:workload_hashid]}" if feedback[:workload_hashid]
+      puts "🔗 Workload: #{strip_control_characters(feedback[:workload_hashid])}" if feedback[:workload_hashid]
 
       if feedback[:explanation]
-        explanation = feedback[:explanation]
+        explanation = strip_control_characters(feedback[:explanation])
         truncated = explanation.length > 100 ? "#{explanation[0..99]}..." : explanation
         puts "💭 Explanation: #{truncated}"
       end

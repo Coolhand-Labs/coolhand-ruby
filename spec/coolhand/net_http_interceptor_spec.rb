@@ -580,6 +580,16 @@ RSpec.describe Coolhand::NetHttpInterceptor do
       end
     end
 
+    context "with enabled: false set after configure" do
+      before { Coolhand.configuration.enabled = false }
+
+      it "does not capture, even inside with_capture" do
+        make_request
+        Coolhand.with_capture { make_request }
+        expect(@captured_log).to be_nil
+      end
+    end
+
     context "with capture: false" do
       before do
         Coolhand.configuration.capture = false

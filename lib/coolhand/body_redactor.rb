@@ -49,7 +49,8 @@ module Coolhand
     # `secret_object` marks the object under a `client_secret` key (legacy Realtime
     # `{value, expires_at}`), whose `value` is the ephemeral key.
     def redact_body_hash(hash, depth, secret_object: false)
-      context = { secret_value: secret_object || ephemeral_secret?(hash), mcp: mcp_tool?(hash) }
+      context = { secret_value: secret_object || ephemeral_secret?(hash) || api_key_object?(hash),
+                  mcp: mcp_tool?(hash) }
       hash.each_with_object({}) do |(key, value), acc|
         acc[key] = redact_body_entry(normalize_body_key(key), value, depth, context)
       end
@@ -88,6 +89,12 @@ module Coolhand
     # numeric `expires_at` that accompanies it.
     def ephemeral_secret?(hash)
       hash_value(hash, "value").is_a?(String) && hash_value(hash, "expires_at").is_a?(Numeric)
+    end
+
+    # OpenAI admin and service-account key objects (`organization.admin_api_key`,
+    # `organization.project.service_account.api_key`) return the real key once, as a String `value`.
+    def api_key_object?(hash)
+      hash_value(hash, "object").to_s.end_with?("api_key") && hash_value(hash, "value").is_a?(String)
     end
 
     # An OpenAI remote-MCP tool (`type: "mcp"`, or any entry carrying a `server_url`), whose

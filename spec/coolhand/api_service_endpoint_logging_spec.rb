@@ -51,8 +51,28 @@ RSpec.describe Coolhand::ApiService do
       expect_redacted(output)
     end
 
+    it "keeps the credentials out of inspect" do
+      expect(Coolhand::LoggerService.new.inspect).to include("self-hosted.example.com")
+      secrets.each { |secret| expect(Coolhand::LoggerService.new.inspect).not_to include(secret) }
+    end
+
     it "keeps api_endpoint raw" do
       expect(Coolhand::LoggerService.new.api_endpoint).to eq("#{base_url}/v2/llm_request_logs")
+    end
+  end
+
+  describe "untrusted text in printed lines" do
+    let(:base_url) { "https://self-hosted.example.com/api" }
+
+    it "strips control characters from feedback text and ids before printing them" do
+      stub_request(:post, /self-hosted\.example\.com/).to_return(status: 200, body: JSON.generate({ id: 1 }))
+      output = capture_stdout do
+        Coolhand::FeedbackService.new.create_feedback(client_unique_id: "abc\n🔥forged", like: true,
+          explanation: "ok\e[31m\nforged line")
+      end
+
+      expect(output).not_to include("\e")
+      expect(output).to include("Client Unique ID: abc 🔥forged)", "Explanation: ok [31m forged line\n")
     end
   end
 
