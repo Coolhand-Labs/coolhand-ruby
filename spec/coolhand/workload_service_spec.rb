@@ -382,12 +382,8 @@ RSpec.describe Coolhand::WorkloadService do
       expect(service.upsert(key: "k")).to include(slug: nil)
     end
 
-    it "never sends a slug in the path or the body" do
-      stub = stub_request(:put, "#{endpoint}/by_key/Parser").with(body: "{}").to_return(status: 200, body: "{}")
-
+    it "does not accept a slug keyword" do
       expect { service.upsert(key: "Parser", slug: "Parser-call") }.to raise_error(ArgumentError, /slug/)
-      service.upsert(key: "Parser")
-      expect(stub).to have_been_requested.once
     end
 
     it "sends an empty body object when only the key is given" do
