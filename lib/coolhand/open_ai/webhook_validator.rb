@@ -10,6 +10,24 @@ module Coolhand
       SIGNATURE_VERSION_PREFIX = "v1,"
       private_constant :SIGNATURE_VERSION_PREFIX
 
+      DEFAULT_STORE_WARNING = "Coolhand: webhook replay protection is using the default in-memory " \
+                              "webhook_id_store, which only covers a single process. If you run more than one " \
+                              "process or dynos, set Coolhand.configuration.webhook_id_store to a shared store " \
+                              "(for example one backed by Rails.cache). This warning is logged once per process."
+      private_constant :DEFAULT_STORE_WARNING
+
+      @default_store_warning_mutex = Mutex.new
+      @warned_default_store = false
+
+      class << self
+        # True exactly once per process: the caller that gets it writes the warning.
+        def claim_default_store_warning?
+          @default_store_warning_mutex.synchronize do
+            !@warned_default_store && (@warned_default_store = true)
+          end
+        end
+      end
+
       attr_reader :request, :errors, :payload
 
       def initialize(request, webhook_secret)
@@ -154,6 +172,7 @@ module Coolhand
       # `now + tolerance` stays fresh until `now + 2 * tolerance`. Remember the id for twice the
       # tolerance so it can't be replayed after its claim expires but while it is still fresh.
       def webhook_id_unused?(webhook_id)
+        warn_default_store_once
         ttl = Coolhand.configuration.webhook_replay_tolerance_seconds * 2
         if id_store.claim!(webhook_id, ttl)
           @claimed_id = webhook_id
@@ -165,6 +184,20 @@ module Coolhand
 
       def id_store
         Coolhand.configuration.webhook_id_store
+      end
+
+      # The default store only dedupes within one process, so outside development/test (where a single
+      # process is the norm) say so, once per process, never per webhook. A custom store is the
+      # user's own decision and is not warned about. The text carries no request data.
+      def warn_default_store_once
+        return unless should_enforce_strict_validation?
+        return unless id_store.is_a?(WebhookIdStore)
+        return unless self.class.claim_default_store_warning?
+
+        Rails.logger.warn(DEFAULT_STORE_WARNING)
+      rescue StandardError
+        # Best effort: an advisory warning must never change whether a webhook is accepted.
+        nil
       end
 
       def secure_compare(a, b)
