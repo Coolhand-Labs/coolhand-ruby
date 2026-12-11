@@ -48,7 +48,7 @@ All optional. `nil`, blank strings and blank list items count as omitted (a bool
 
 `predicates` is the escape hatch for any other Ransack predicate. If a predicate names the same key as a
 keyword (`provider_eq` and `provider:`), the predicate wins, unless its value is an Array (both are sent). A
-`predicates` that is not a Hash raises `Coolhand::Error` before any request. The server allows these fields:
+`predicates` that is not a Hash raises `Coolhand::Error` before any request, and so does a key that is not a flat name such as `per_input_cost_lt` (letters, digits and underscores only), even when its value is blank. The server allows these fields:
 `source_api`, `model`, `display_name`, `provider`, `deprecated_at`, `updated_at`, `per_input_cost`,
 `per_output_cost`, `per_input_cost_batch`, `per_output_cost_batch`, `per_cached_input_cost`,
 `per_reasoning_output_cost`, `slug`, `model_type`, `size_tier`, `context_window`, `max_output_tokens`,

@@ -113,7 +113,7 @@ RSpec.describe Coolhand::WebhookInterceptor do
     context "when processing the event raises" do
       it "rescues, logs, halts with :unauthorized (fails closed), and does not propagate the error" do
         allow(controller).to receive(:process_event).and_raise(StandardError, "boom")
-        expect(Rails.logger).to receive(:error).with(a_string_including("Failed to intercept batch request: boom"))
+        expect(Rails.logger).to receive(:error).with("[Interceptor] Failed to intercept batch request: StandardError")
 
         expect { controller.send(:intercept_batch_request) }.not_to raise_error
         expect(controller.head_status).to eq(:unauthorized)
@@ -125,6 +125,36 @@ RSpec.describe Coolhand::WebhookInterceptor do
         controller.send(:intercept_batch_request)
 
         expect(validator).to have_received(:release_claim!)
+      end
+    end
+
+    context "when the webhook body is malformed JSON quoting a secret" do
+      let(:canary) { "CANARY-#{SecureRandom.hex(4)}" }
+      let(:validator_payload) { "{\"metadata\": {\"secret\": \"#{canary}\"} oops" }
+
+      it "logs only the exception class, never the parser message or the payload" do
+        lines = []
+        %i[info warn error].each { |level| allow(logger).to receive(level) { |msg| lines << msg } }
+
+        expect(controller.send(:intercept_batch_request)).to be false
+
+        expect(lines).to include("[Interceptor] Failed to intercept batch request: JSON::ParserError")
+        expect(lines.join("\n")).not_to include(canary)
+      end
+    end
+
+    context "when the event type is not a plain token" do
+      let(:canary) { "CANARY-#{SecureRandom.hex(4)}" }
+      let(:validator_payload) { { "type" => "x\n#{canary}", "data" => { "metadata" => canary } }.to_json }
+
+      it "does not quote it" do
+        lines = []
+        %i[info warn error].each { |level| allow(logger).to receive(level) { |msg| lines << msg } }
+
+        controller.send(:intercept_batch_request)
+
+        expect(lines).to include("[Interceptor] Unhandled OpenAI webhook event type: unrecognized")
+        expect(lines.join("\n")).not_to include(canary)
       end
     end
 

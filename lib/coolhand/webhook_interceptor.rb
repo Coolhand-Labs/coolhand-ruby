@@ -47,7 +47,7 @@ module Coolhand
       # before_action chain. Falling through without calling `head` would
       # let the controller action run for a request whose webhook
       # signature was never confirmed valid.
-      Rails.logger.error("[Interceptor] Failed to intercept batch request: #{e.message}")
+      Rails.logger.error("[Interceptor] Failed to intercept batch request: #{Coolhand::BatchLogFields.error_class(e)}")
       # Give the webhook-id back so the sender's retry isn't rejected as a replay.
       @validator&.release_claim!
       head :unauthorized
@@ -66,7 +66,7 @@ module Coolhand
       when "batch.completed", "batch.failed", "batch.expired", "batch.cancelled"
         Coolhand::OpenAi::BatchResultProcessor.new(event_data: event_data).call
       else
-        Rails.logger.info("[Interceptor] Unhandled OpenAI webhook event type: #{event_type}")
+        Rails.logger.info("[Interceptor] Unhandled OpenAI webhook event type: #{Coolhand::BatchLogFields.event_type(event_type)}")
       end
     end
   end

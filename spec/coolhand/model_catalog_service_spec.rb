@@ -162,6 +162,36 @@ RSpec.describe Coolhand::ModelCatalogService do
       expect(WebMock).not_to have_requested(:get, /inference_apis/)
     end
 
+    describe "predicate key validation" do
+      ["x][y", "a&b", "a=b", "a b", "", "q[nested]", :"x][y", nil].each do |key|
+        it "rejects #{key.inspect} before any request" do
+          expect { service.search_models(predicates: { key => 1 }) }
+            .to raise_error(Coolhand::Error, /invalid predicate key/)
+          expect(WebMock).not_to have_requested(:get, /inference_apis/)
+        end
+      end
+
+      it "rejects a bad key even when its value is blank" do
+        expect { service.search_models(predicates: { "x][y" => "", ok_eq: 1 }) }
+          .to raise_error(Coolhand::Error, /invalid predicate key/)
+        expect(WebMock).not_to have_requested(:get, /inference_apis/)
+      end
+
+      it "names the offending key but truncates a long one" do
+        expect { service.search_models(predicates: { ("a&" * 50) => 1 }) }
+          .to raise_error(Coolhand::Error) { |e| expect(e.message).not_to include("a&" * 50) }
+      end
+
+      it "still sends valid string and symbol keys" do
+        stub_json(/inference_apis/, [])
+
+        service.search_models(predicates: { "provider_cont" => "open", per_input_cost_lt: 1 })
+
+        expect(WebMock).to have_requested(:get, endpoint)
+          .with(query: { "q[provider_cont]" => "open", "q[per_input_cost_lt]" => "1" }).once
+      end
+    end
+
     it "lets a predicate override the keyword for the same Ransack key" do
       stub_json(/inference_apis/, [])
 

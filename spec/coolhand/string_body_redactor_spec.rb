@@ -297,6 +297,27 @@ RSpec.describe Coolhand::StringBodyRedactor do
       expect(result).to eq(%(data: {"apiKey":"[REDACTED]","choices":[{"delta":{"con))
     end
 
+    it "scrubs the string elements of a credential-named array, including one that is cut off" do
+      expect(described_class.redact(%(data: {"api_key":["sk-1", "sk-2",3,"sk-4","sk-5))).to eq(
+        %(data: {"api_key":["[REDACTED]", "[REDACTED]",3,"[REDACTED]","[REDACTED]")
+      )
+      expect(described_class.redact(%(data: {"apiKey" : [ "sk-1" ],"stop":["END"],"tok))).to eq(
+        %(data: {"apiKey" : [ "[REDACTED]" ],"stop":["END"],"tok)
+      )
+    end
+
+    it "leaves arrays under non-credential keys and logprob tokens alone when cut off" do
+      stream = %(data: {"stop":["END","api_key"],"logprobs":[{"token":"Hello"}],"prompt_cache_key":["a"],"c)
+
+      expect(described_class.redact(stream)).to eq(stream)
+    end
+
+    it "redacts a credential-named array in complete JSON text" do
+      result = described_class.redact(%(data: {"api_key":["sk-1","sk-2"],"n":1}))
+
+      expect(result).to eq(%(data: {"api_key":["[REDACTED]","[REDACTED]"],"n":1}))
+    end
+
     it "matches key names the way BodyRedactor does: case, separators and unicode escapes" do
       result = described_class.redact(%(data: {"Client-Secret":"s1","\\u0061pi_key":"s2","x-api-key":"s3","tok))
 
@@ -343,7 +364,7 @@ RSpec.describe Coolhand::StringBodyRedactor do
     end
 
     it "leaves non-string credential values alone, as the parsed path does" do
-      body = %(data: {"password":12,"secret":{"value":"x"},"authorization":["Bearer x"],"api_key":null,"n":)
+      body = %(data: {"password":12,"secret":{"value":"x"},"authorization":[{"a":"x"}],"api_key":null,"n":)
 
       expect(described_class.redact(body)).to equal(body)
     end
