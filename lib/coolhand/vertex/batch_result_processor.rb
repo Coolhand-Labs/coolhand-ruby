@@ -60,8 +60,15 @@ module Coolhand
       # The job's id (last segment of its resource name), only when the name passes VALID_NAME_PATTERN
       # and the segment is a plain token. displayName is free text and is never logged.
       def batch_log_id
-        name = batch_info.is_a?(Hash) ? batch_info["name"].to_s.sub(%r{\A/+}, "") : ""
-        BatchLogFields.id(name.match?(VALID_NAME_PATTERN) ? name.split("/").last : nil, BATCH_ID_PATTERN)
+        name = batch_info.is_a?(Hash) ? batch_info["name"] : nil
+        BatchLogFields.id(job_id_from(name), BATCH_ID_PATTERN)
+      end
+
+      def job_id_from(name)
+        return unless name.is_a?(String) && name.valid_encoding?
+
+        trimmed = name.sub(%r{\A/+}, "")
+        trimmed.split("/").last if trimmed.match?(VALID_NAME_PATTERN)
       end
 
       def batch_log_status

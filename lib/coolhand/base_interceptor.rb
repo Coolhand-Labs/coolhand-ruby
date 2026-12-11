@@ -180,7 +180,7 @@ module Coolhand
     rescue URI::InvalidURIError
       # Fail closed: an unparseable URL can't be checked param-by-param, so drop everything
       # that could carry a credential (userinfo, query, fragment) rather than pass it through.
-      stripped = parseable.to_s.sub(%r{//[^?#]*@}, "//REDACTED@").split(/[?#]/, 2).first
+      stripped = parseable.to_s.sub(%r{//[^?#]*@}, "//REDACTED@").split(/[?#]/, 2).first.to_s
       redact_matrix_params(stripped, PATH_MATRIX_PARAM_PATTERN)
     end
 

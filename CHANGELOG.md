@@ -36,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - URL scrubbing no longer raises on invalid UTF-8, and its fallback for unparseable URLs now also strips userinfo that contains a `/`. The query parameters `pw` and `pat` are redacted.
   - The ids, feedback explanation and workload id Coolhand prints to stdout are stripped of control characters, so end-user feedback text can't forge log lines.
   - An error while building a log entry's sanitized headers can no longer replace the host's own response.
+  - A failing webhook replay store logs only its exception class when releasing a claim, since its message can carry a connection string. `get_workload`/`get_template`-style ids and `search_models` predicate keys with invalid UTF-8 now raise `Coolhand::Error` instead of an encoding error, and `sanitize_url(nil)` no longer raises.
 
 ### Documentation
 - `docs/configuration.md` has a new "URL Redaction" section ([#264](https://github.com/Coolhand-Labs/coolhand-ruby/pull/264)): what is scrubbed from every logged URL, and the limit that path segments are logged as received, so a credential placed in the URL path is not detected. Move it to a header or a `key`/`token` query parameter, or exclude the endpoint with `exclude_api_patterns`.

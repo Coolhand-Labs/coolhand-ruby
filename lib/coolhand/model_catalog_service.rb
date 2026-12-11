@@ -96,7 +96,8 @@ module Coolhand
     end
 
     def check_predicate_key(key)
-      return if key.to_s.match?(PREDICATE_KEY)
+      text = key.to_s
+      return if text.valid_encoding? && text.match?(PREDICATE_KEY)
 
       raise Error, "search_models: invalid predicate key #{key.to_s[0, MAX_KEY_ECHO].inspect}; " \
                    "keys must contain only letters, digits and underscores"

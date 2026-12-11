@@ -163,6 +163,14 @@ RSpec.describe Coolhand::ModelCatalogService do
     end
 
     describe "predicate key validation" do
+      it "rejects a key with invalid UTF-8 with Coolhand::Error, not an encoding error" do
+        key = (+"a\xFF").force_encoding("UTF-8")
+
+        expect do
+          service.search_models(predicates: { key => 1 })
+        end.to raise_error(Coolhand::Error, /invalid predicate key/)
+      end
+
       ["x][y", "a&b", "a=b", "a b", "", "q[nested]", :"x][y", nil].each do |key|
         it "rejects #{key.inspect} before any request" do
           expect { service.search_models(predicates: { key => 1 }) }

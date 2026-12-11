@@ -17,16 +17,22 @@ module Coolhand
     EVENT_TYPE_PATTERN = /\A[A-Za-z_.]{1,60}\z/
 
     def id(value, pattern)
-      value.is_a?(String) && value.match?(pattern) ? value : INVALID_ID
+      safe_match?(value, pattern) ? value : INVALID_ID
     end
 
     def status(value)
-      value.is_a?(String) && value.match?(STATUS_PATTERN) ? value : UNRECOGNIZED_STATUS
+      safe_match?(value, STATUS_PATTERN) ? value : UNRECOGNIZED_STATUS
     end
 
     # Event types look like "batch.completed" or "response.output_text.done".
     def event_type(value)
-      value.is_a?(String) && value.match?(EVENT_TYPE_PATTERN) ? value : UNRECOGNIZED_STATUS
+      safe_match?(value, EVENT_TYPE_PATTERN) ? value : UNRECOGNIZED_STATUS
+    end
+
+    # `JSON.parse` keeps invalid UTF-8 bytes, and matching a regexp against such a String raises. A
+    # log helper must never raise (it runs inside `rescue` blocks), so a broken String just doesn't match.
+    def safe_match?(value, pattern)
+      value.is_a?(String) && value.valid_encoding? && value.match?(pattern)
     end
 
     def failure_line(provider, batch_id, error)

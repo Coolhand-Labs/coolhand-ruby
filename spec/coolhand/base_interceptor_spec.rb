@@ -355,6 +355,11 @@ RSpec.describe Coolhand::BaseInterceptor do
   end
 
   describe ".sanitize_url" do
+    it "does not raise on nil or an empty URL" do
+      expect { described_class.sanitize_url(nil) }.not_to raise_error
+      expect(described_class.sanitize_url("")).to eq("")
+    end
+
     it "redacts the pw and pat query params" do
       sanitized = described_class.sanitize_url("https://example.com/v1?pw=hunter2&pat=ghp_abc&safe=1")
 
