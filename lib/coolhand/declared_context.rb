@@ -31,9 +31,9 @@ module Coolhand
     # The experiment tag is replaced as a whole too, and an invalid one clears the outer tag rather than
     # letting the block's calls count toward the outer arm.
     def with(reporter: nil, workload: nil, template: nil, client_unique_id: nil, experiment_key: nil, arm: nil,
-      fingerprint: nil)
+      fingerprint: nil, pair_id: nil)
       previous = current
-      experiment = experiment_tag(experiment_key, arm, fingerprint)
+      experiment = experiment_tag(experiment_key, arm, fingerprint, pair_id)
       declared = {
         reporter: normalize_reporter(reporter),
         workload: normalize_part(:workload, workload, WORKLOAD_FIELDS),
@@ -64,24 +64,33 @@ module Coolhand
     EXPERIMENT_TAG_FORMAT = %r{\A[A-Za-z0-9][A-Za-z0-9_.:#/?!-]*\z}
     MAX_FINGERPRINT_LENGTH = 64
     FINGERPRINT_FORMAT = /\A[0-9a-f]{1,#{MAX_FINGERPRINT_LENGTH}}\z/
+    MAX_PAIR_ID_LENGTH = 255
     INHERIT = :inherit
     @experiment_warning_mutex = Mutex.new
     @warned_invalid_experiment = false
 
-    # `{ key:, arm:, fingerprint: }` (fingerprint only when given), INHERIT when none of the three is
-    # given, or nil for an invalid tag. A bad tag never raises: it must not break the caller's LLM
+    # `{ key:, arm:, fingerprint:, pair_id: }` (the last two only when given), INHERIT when none of the
+    # four is given, or nil for an invalid tag. A bad tag never raises: it must not break the caller's LLM
     # call, and the warning is written once per process because apps wrap every call.
-    def experiment_tag(key, arm, fingerprint)
-      return INHERIT if key.nil? && arm.nil? && fingerprint.nil?
+    def experiment_tag(key, arm, fingerprint, pair_id)
+      return INHERIT if [key, arm, fingerprint, pair_id].all?(&:nil?)
 
-      if valid_string?(key, MAX_EXPERIMENT_KEY_LENGTH, EXPERIMENT_TAG_FORMAT) &&
-         valid_string?(arm, MAX_ARM_LENGTH, EXPERIMENT_TAG_FORMAT) &&
-         (fingerprint.nil? || valid_string?(fingerprint, MAX_FINGERPRINT_LENGTH, FINGERPRINT_FORMAT))
-        return { key: key, arm: arm, fingerprint: fingerprint }.compact.transform_values { |v| v.dup.freeze }.freeze
+      pair = pair_id.is_a?(Integer) ? pair_id.to_s : pair_id
+
+      if valid_experiment_tag?(key, arm, fingerprint, pair)
+        tag = { key: key, arm: arm, fingerprint: fingerprint, pair_id: pair }.compact
+        return tag.transform_values { |v| v.dup.freeze }.freeze
       end
 
       warn_invalid_experiment
       nil
+    end
+
+    def valid_experiment_tag?(key, arm, fingerprint, pair_id)
+      valid_string?(key, MAX_EXPERIMENT_KEY_LENGTH, EXPERIMENT_TAG_FORMAT) &&
+        valid_string?(arm, MAX_ARM_LENGTH, EXPERIMENT_TAG_FORMAT) &&
+        (fingerprint.nil? || valid_string?(fingerprint, MAX_FINGERPRINT_LENGTH, FINGERPRINT_FORMAT)) &&
+        (pair_id.nil? || valid_string?(pair_id, MAX_PAIR_ID_LENGTH, EXPERIMENT_TAG_FORMAT))
     end
 
     def warn_invalid_experiment
@@ -91,9 +100,10 @@ module Coolhand
       return unless first
 
       Coolhand.log "Ignoring experiment tag: it needs an experiment_key (at most #{MAX_EXPERIMENT_KEY_LENGTH} " \
-                   "characters) and an arm (at most #{MAX_ARM_LENGTH}) made of letters, digits and _.:#/?!-, and " \
-                   "an optional fingerprint of 1-#{MAX_FINGERPRINT_LENGTH} lowercase hex characters. Later invalid " \
-                   "tags are dropped without a warning."
+                   "characters) and an arm (at most #{MAX_ARM_LENGTH}) made of letters, digits and _.:#/?!-, " \
+                   "an optional fingerprint of 1-#{MAX_FINGERPRINT_LENGTH} lowercase hex characters, and an " \
+                   "optional pair_id (at most #{MAX_PAIR_ID_LENGTH} characters, like the experiment_key). Later " \
+                   "invalid tags are dropped without a warning."
     end
 
     # The caller's own id for the next logged request(s), so feedback can find them by

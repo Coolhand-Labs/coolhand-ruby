@@ -25,7 +25,7 @@ end
 | `workload` | Hash: `id`, `key`, `name`, `description` | Needs an `id` or a `key`. Other keys are ignored. |
 | `template` | Hash: `id`, `key`, `name` | Needs an `id` or a `key`. Other keys are ignored. |
 | `client_unique_id` | String | Your own id for the request, so feedback can find it. See [Linking feedback to a request](#linking-feedback-to-a-request). |
-| `experiment_key`, `arm`, `fingerprint` | Strings | The experiment arm the calls ran under. See [Experiment tags](#experiment-tags). |
+| `experiment_key`, `arm`, `fingerprint`, `pair_id` | Strings (`pair_id` may also be a non-negative Integer) | The experiment arm the calls ran under, and for a shadow test the input they were made for. See [Experiment tags](#experiment-tags). |
 
 - `id` refers to an existing record. `key` is a stable string of your choosing; Coolhand finds or creates the record with that key. On a template, `id` wins over `key`.
 - `name`, `description` and `reporter` are used only when a record is **first created**. Declaring never renames or re-attributes an existing record; use `upsert` for that. A display name that is already taken gets a numeric suffix, and names such as "Unmatched" are reserved.
@@ -75,9 +75,10 @@ Coolhand.feedback_service.create_feedback(
 
 ### Experiment tags
 
-`experiment_key:` and `arm:`, with an optional `fingerprint:`, tag every log captured in the block with
-the experiment arm it ran under. Coolhand uses the tag to score the experiment and to keep a challenger's
-traffic apart from its template's dashboard. See [Experiments](experiments.md).
+`experiment_key:` and `arm:`, with an optional `fingerprint:` and, for a shadow test, an optional
+`pair_id:`, tag every log captured in the block with the experiment arm it ran under. Coolhand uses the
+tag to score the experiment and to keep a challenger's traffic apart from its template's dashboard. See
+[Experiments](experiments.md).
 
 ```ruby
 Coolhand.with_context(experiment_key: "TicketTriage#call/haiku_is_enough", arm: "challenger",
@@ -86,19 +87,47 @@ Coolhand.with_context(experiment_key: "TicketTriage#call/haiku_is_enough", arm: 
 end
 ```
 
-- The three are one unit. `experiment_key` and `arm` go together and `fingerprint` is optional (`nil`
-  counts as not given). Squishling passes `"champion"` or `"challenger"` as the arm; an experiment you
+- The tag is one unit. `experiment_key` and `arm` go together; `fingerprint` and `pair_id` are optional
+  (`nil` counts as not given). Squishling passes `"champion"` or `"challenger"` as the arm; an experiment you
   registered through the API names its own arms.
-- `experiment_key` is at most 255 characters and `arm` at most 100. Each starts with a letter or digit and
-  is made of ASCII letters, digits and `_.:#/?!-`. `fingerprint` is 1-64 lowercase hex characters.
-- A missing or invalid tag drops all three and is **never raised**: your block still runs and its calls
-  are logged without the tag. The first invalid tag in a process is logged; later ones are dropped
-  without a warning, since apps wrap every call.
-- An inner block that sets a tag replaces the outer one as a whole. One that sets none of the three
+- `experiment_key` is at most 255 characters, `arm` at most 100 and `pair_id` at most 255. Each starts with a
+  letter or digit and is made of ASCII letters, digits and `_.:#/?!-` (a non-negative Integer `pair_id` is
+  sent as its digits). `fingerprint` is 1-64 lowercase hex characters.
+- A missing or invalid tag (an invalid `pair_id` included) drops the whole tag and is **never raised**: your
+  block still runs and its calls are logged without the tag. The first invalid tag in a process is logged;
+  later ones are dropped without a warning, since apps wrap every call.
+- An inner block that sets a tag replaces the outer one as a whole. One that sets none of the four
   inherits the outer tag, even when it declares a new workload or template. An inner block with an
   **invalid** tag clears the outer one, so its calls never count toward the outer arm.
 - The tag travels as `llm_request_log.declared.experiment` and is sent even when no workload or template
   is declared. Older Coolhand servers ignore it.
+
+#### Pairing a shadow test's calls
+
+In a shadow test you run a candidate (a cheaper model, a new prompt) next to your production call on the
+same input, and serve only the production answer. Give both calls the same `pair_id`, so Coolhand can
+compare the two answers. Use a new `pair_id` for every input and never reuse one: each is paired only once,
+so a bare record id would skip that record's later calls.
+
+```ruby
+pair_id = SecureRandom.uuid
+served = Coolhand.with_context(experiment_key: "support/haiku", arm: "baseline", pair_id: pair_id) do
+  client.chat(model: "claude-sonnet", ...)
+end
+Coolhand.with_context(experiment_key: "support/haiku", arm: "apprentice", pair_id: pair_id) do
+  client.chat(model: "claude-haiku", ...) # recorded, never served
+end
+```
+
+- Pass `pair_id` in the same block as `experiment_key` and `arm`. A block that sets only `pair_id` is an
+  invalid tag: it is dropped and clears the outer tag.
+- The apprentice call doesn't need to run on the request path. If you move it to a thread or a background
+  job, call `with_context` inside it: the context is thread-local and isn't carried there.
+
+Register the test first with `traffic_mode: "shadow"` (see [Experiments](experiments.md#shadow-tests)).
+Coolhand pairs the two logs that share a `pair_id` and records whether their answers agree. A Coolhand
+server that predates `pair_id` ignores it and keeps the rest of the tag, so the calls are logged on their
+arms but never paired.
 
 ### Threads and background logging
 

@@ -61,9 +61,5 @@ module Coolhand
 
       { "q[help_category_slug_eq]": category, "q[full_text]": query }
     end
-
-    def omitted?(value)
-      value.nil? || value.to_s.strip.empty?
-    end
   end
 end
