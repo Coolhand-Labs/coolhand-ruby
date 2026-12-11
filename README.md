@@ -156,7 +156,7 @@ For the options, return value and errors, see [Comparing a Squishling Apprentice
 
 ### Cost and performance metrics
 
-`search_workloads` lists workloads and `get_workload(id)` fetches one by its hashid. Pass `include_metrics: true` to `search_templates` (or `search_workloads`) for the dashboard's cost and performance numbers, over a rolling `days_back` window or an explicit `since:` / `until:` one. `search_logs` carries each log's `cost` and can sort and filter by it. `failure_summary` rolls failed requests up by error pattern and template, and `search_logs(error_contains:)` lists the logs behind a pattern.
+`search_workloads` lists workloads and `get_workload(id)` fetches one by its hashid or slug. Pass `include_metrics: true` to `search_templates` (or `search_workloads`) for the dashboard's cost and performance numbers, over a rolling `days_back` window or an explicit `since:` / `until:` one. `search_logs` carries each log's `cost` and can sort and filter by it. `failure_summary` rolls failed requests up by error pattern and template, and `search_logs(error_contains:)` lists the logs behind a pattern.
 
 ```ruby
 window = { since: Time.utc(2026, 9, 1), until: Time.utc(2026, 10, 1) }
@@ -165,6 +165,12 @@ Coolhand.workload_service.search_workloads(include_metrics: true, **window).work
   .map { |w| [w[:name], w[:metrics][:total_cost]] }
 
 Coolhand.log_service.search_logs(order: 'cost_desc', min_cost: 1.0, per: 10, **window).logs
+```
+
+Every workload row carries its dashboard `:url` and a name-derived `:slug`; `get_workload` takes either the hashid or the slug:
+
+```ruby
+Coolhand.workload_service.get_workload('Super-Agent')[:url] # hashid or slug
 ```
 
 See [Reading Workloads →](docs/workload-search.md) and [Reading Logs →](docs/log-search.md).
@@ -605,7 +611,7 @@ The monitor handles errors gracefully:
 - **[Reading Templates](docs/template-search.md)** — Search LLM request templates and fetch a single one, prompt patterns included, using the private API key
 - **[Reading Step Templates](docs/step-templates.md)** — List the skills and recurring steps detected in captured agent sessions, with run and efficiency metrics, using the private API key
 - **[Reading Optimizations](docs/optimizations.md)** — List optimizations and fetch one, with how it ended (`completion_source`, `completed_at`, `dismissed_at`), using the private API key
-- **[Reading Workloads](docs/workload-search.md)** — List or fetch workloads, with optional cost and performance metrics over a rolling or explicit time window
+- **[Reading Workloads](docs/workload-search.md)** — List workloads, or fetch one by hashid or slug, with optional cost and performance metrics over a rolling or explicit time window
 - **[Reading Realized Savings](docs/savings.md)** — Fetch the saving realized by switching templates or models, in total and per workload, and join it with workload metrics
 - **[Comparing a Squishling Apprentice](docs/apprentice-comparison.md)** — Compare an apprentice LLM with its Ruby implementation from what people did with the Ruby answers, using the private API key
 - **[Reading Logs](docs/log-search.md)** — Search logs with per-log cost, filter and sort by cost, and fetch one log with its cost breakdown

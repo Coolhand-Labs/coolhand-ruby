@@ -42,6 +42,8 @@ RSpec.describe Coolhand::WorkloadService do
   let(:workload) do
     {
       id: "w7x2mn4qk1zz",
+      slug: "Support",
+      url: "https://coolhandlabs.com/c/acme/workloads/Support",
       name: "Support",
       description: nil,
       external_key: "support",
@@ -220,6 +222,24 @@ RSpec.describe Coolhand::WorkloadService do
         )
       end
 
+      it "exposes slug and url on each row" do
+        row = service.search_workloads.workloads.first
+
+        expect(row[:slug]).to eq("Support")
+        expect(row[:url]).to eq("https://coolhandlabs.com/c/acme/workloads/Support")
+      end
+
+      it "tolerates a null slug and a server that omits slug and url" do
+        legacy = workload.except(:slug, :url)
+        stub_list(body: [workload.merge(slug: nil), legacy])
+
+        rows = service.search_workloads.workloads
+
+        expect(rows[0]).to include(slug: nil)
+        expect(rows[1]).not_to have_key(:slug)
+        expect(rows[1]).not_to have_key(:url)
+      end
+
       it "returns a frozen WorkloadSearchResult" do
         expect(service.search_workloads).to be_frozen.and be_a(Coolhand::WorkloadSearchResult)
       end
@@ -261,11 +281,26 @@ RSpec.describe Coolhand::WorkloadService do
   end
 
   describe "#get_workload" do
+    let(:json_headers) { { "Content-Type" => "application/json" } }
     let(:detail) { workload.except(:metrics) }
 
+    def stub_get(path, body: detail, status: 200)
+      stub_request(:get, "#{endpoint}/#{path}")
+        .to_return(status: status, body: JSON.generate(body), headers: json_headers)
+    end
+
+    # The slug must stay inside the path: nothing leaks into the query string or fragment.
+    def requested_path
+      path = nil
+      expect(WebMock).to(have_requested(:get, %r{/api/v2/workloads/}).with do |req|
+        path = req.uri.normalized_path
+        req.uri.query.nil? && req.uri.fragment.nil?
+      end)
+      path
+    end
+
     it "fetches the single resource by hashid" do
-      stub_request(:get, "#{endpoint}/w7x2mn4qk1zz")
-        .to_return(status: 200, body: JSON.generate(detail), headers: { "Content-Type" => "application/json" })
+      stub_get("w7x2mn4qk1zz")
 
       result = service.get_workload("w7x2mn4qk1zz")
 
@@ -279,7 +314,48 @@ RSpec.describe Coolhand::WorkloadService do
       service.get_workload("w7x2mn4qk1zz")
 
       expect(WebMock).to(have_requested(:get, "#{endpoint}/w7x2mn4qk1zz")
-        .with(headers: { "X-API-Key" => "test-private-key" }) { |req| req.uri.query.nil? })
+        .with(headers: { "X-API-Key" => "test-private-key", "Accept" => "application/json" }) do |req|
+          req.uri.query.nil?
+        end)
+    end
+
+    it "passes a slug straight through as the path segment, exposing slug and url" do
+      stub = stub_get("Support")
+
+      result = service.get_workload("Support")
+
+      expect(stub).to have_been_requested
+      expect(result).to include(slug: "Support", url: "https://coolhandlabs.com/c/acme/workloads/Support")
+    end
+
+    it "does not change the case of a slug" do
+      stub = stub_get("sUPPORT-agent")
+
+      service.get_workload("sUPPORT-agent")
+
+      expect(stub).to have_been_requested
+    end
+
+    it "tolerates a null slug" do
+      stub_get("w7x2mn4qk1zz", body: detail.merge(slug: nil))
+
+      expect(service.get_workload("w7x2mn4qk1zz")).to include(slug: nil)
+    end
+
+    it "tolerates a server that predates slugs, returning the row as sent" do
+      legacy = detail.except(:slug, :url)
+      stub_get("w7x2mn4qk1zz", body: legacy)
+
+      result = service.get_workload("w7x2mn4qk1zz")
+
+      expect(result).to eq(legacy)
+      expect(result).not_to include(:slug, :url)
+    end
+
+    it "returns no metrics or templates" do
+      stub_get("w7x2mn4qk1zz")
+
+      expect(service.get_workload("w7x2mn4qk1zz")).not_to include(:metrics, :templates)
     end
 
     it "escapes an id so it cannot point the request at another resource" do
@@ -287,43 +363,61 @@ RSpec.describe Coolhand::WorkloadService do
 
       service.get_workload("../llm_request_logs")
 
-      expect(WebMock).to(have_requested(:get, %r{/api/v2/workloads/}).with do |req|
-        expect(req.uri.path).to eq("/api/v2/workloads/..%2Fllm_request_logs")
-      end)
+      expect(requested_path).to eq("/api/v2/workloads/..%2Fllm_request_logs")
+    end
+
+    {
+      "a/b" => "a%2Fb",
+      "what?now" => "what%3Fnow",
+      "a#b" => "a%23b",
+      "a%2Fb" => "a%252Fb",
+      "Super Agent" => "Super%20Agent",
+      "Caf\u00e9-\u30a8\u30fc" => "Caf%C3%A9-%E3%82%A8%E3%83%BC"
+    }.each do |slug, segment|
+      it "sends the slug #{slug.inspect} as the single path segment #{segment}" do
+        stub_request(:get, %r{/api/v2/workloads/}).to_return(status: 200, body: JSON.generate(detail),
+          headers: json_headers)
+
+        expect(service.get_workload(slug)).to eq(detail)
+
+        expect(requested_path).to eq("/api/v2/workloads/#{segment}")
+      end
     end
 
     [nil, 42, "", "   ", ".", ".."].each do |bad_id|
       it "rejects #{bad_id.inspect} before building a request" do
-        expect { service.get_workload(bad_id) }.to raise_error(Coolhand::Error, /non-empty workload hashid/)
+        expect { service.get_workload(bad_id) }.to raise_error(Coolhand::Error, /non-empty workload hashid or slug/)
         expect(WebMock).not_to have_requested(:get, /workloads/)
       end
     end
 
     it "carries 401 for a missing, invalid or public key" do
-      stub_request(:get, "#{endpoint}/w7x2mn4qk1zz")
-        .to_return(status: 401, body: JSON.generate({ error: "Invalid API key" }))
+      stub_get("w7x2mn4qk1zz", body: { error: "Invalid API key" }, status: 401)
 
       expect { service.get_workload("w7x2mn4qk1zz") }.to raise_error(Coolhand::HttpError) { |e|
         expect(e.status).to eq(401)
       }
     end
 
-    it "carries 404 for an unknown id or one belonging to another client" do
-      stub_request(:get, "#{endpoint}/zzz").to_return(
-        status: 404,
-        body: JSON.generate({ errors: { workload: ["Couldn't find Workload with id = zzz"] } })
-      )
+    it "carries 404 for an unknown id or slug, or one belonging to another client" do
+      stub_get("zzz", body: { errors: { workload: ["Couldn't find Workload with id = zzz"] } }, status: 404)
 
       expect { service.get_workload("zzz") }.to raise_error(Coolhand::HttpError) { |e| expect(e.status).to eq(404) }
     end
 
     it "carries 504 on a statement timeout" do
-      stub_request(:get, "#{endpoint}/w7x2mn4qk1zz")
-        .to_return(status: 504, body: JSON.generate({ errors: { system: ["Query timed out"] } }))
+      stub_get("w7x2mn4qk1zz", body: { errors: { system: ["Query timed out"] } }, status: 504)
 
       expect { service.get_workload("w7x2mn4qk1zz") }.to raise_error(Coolhand::HttpError) { |e|
         expect(e.status).to eq(504)
       }
+    end
+
+    it "raises without making a request when no API key is configured" do
+      allow(config).to receive(:api_key).and_return(nil)
+
+      expect { service.get_workload("w7x2mn4qk1zz") }.to raise_error(Coolhand::Error, /API key is required/)
+      expect(WebMock).not_to have_requested(:get, /workloads/)
     end
   end
 
@@ -341,6 +435,18 @@ RSpec.describe Coolhand::WorkloadService do
 
       expect(result).to eq(workload)
       expect(stub).to have_been_requested
+    end
+
+    it "returns slug and url from the response, tolerating a null slug" do
+      stub_request(:put, "#{endpoint}/by_key/k").to_return({ status: 201, body: workload.to_json },
+        { status: 200, body: workload.merge(slug: nil).to_json })
+
+      expect(service.upsert(key: "k")).to include(slug: "Support", url: "https://coolhandlabs.com/c/acme/workloads/Support")
+      expect(service.upsert(key: "k")).to include(slug: nil)
+    end
+
+    it "does not accept a slug keyword" do
+      expect { service.upsert(key: "Parser", slug: "Parser-call") }.to raise_error(ArgumentError, /slug/)
     end
 
     it "sends an empty body object when only the key is given" do
