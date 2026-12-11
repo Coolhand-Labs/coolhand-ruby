@@ -216,6 +216,8 @@ Coolhand.with_context(experiment_key: 'checkout-copy', arm: 'short') do
 end
 ```
 
+For a shadow test (a candidate model or prompt run next to production on the same input, never served), register with `traffic_mode: 'shadow'` and give both calls the same `pair_id:` in `with_context`. See [Shadow tests →](docs/experiments.md#shadow-tests).
+
 The same service carries [Squishling](https://github.com/Coolhand-Labs/squishling)'s experiment reports (`register`, `expose`, `ended`) and `experiment_status`, which work with the public key and never raise. See [Experiments →](docs/experiments.md).
 
 ## Rails Integration
