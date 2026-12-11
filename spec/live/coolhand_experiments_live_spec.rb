@@ -186,6 +186,12 @@ RSpec.describe Coolhand, if: !LIVE_EXPERIMENTS_URL.empty? do
       expect(output).to match(/Dropped 1 experiment event\(s\): 401/)
     end
 
+    it "refuses the private-key reads to an invalid key with a 401" do
+      expect { service.list_experiments }.to raise_error(Coolhand::HttpError) { |e| expect(e.status).to eq(401) }
+      expect { service.get_experiment("anything") }
+        .to raise_error(Coolhand::HttpError) { |e| expect(e.status).to eq(401) }
+    end
+
     it "returns nil from experiment_status, with a warning" do
       output = output_of { expect(service.experiment_status("anything")).to be_nil }
 
@@ -194,6 +200,11 @@ RSpec.describe Coolhand, if: !LIVE_EXPERIMENTS_URL.empty? do
   end
 
   context "with the private key", if: !LIVE_PRIVATE_KEY.empty? do
+    def register_live_experiment(key)
+      service.register_experiment(key: key, name: "ruby live #{key}", evaluate_at: Time.now + (7 * 86_400),
+        arms: [{ key: "control", role: "champion" }, { key: "variant", role: "challenger" }])
+    end
+
     before { configure(LIVE_PRIVATE_KEY) }
 
     it "lists experiments with pagination from the headers" do
@@ -242,6 +253,28 @@ RSpec.describe Coolhand, if: !LIVE_EXPERIMENTS_URL.empty? do
       expect(logs.search_logs(experiment_arm: "no-such-arm-#{SecureRandom.hex(6)}").logs).to eq([])
     end
 
+    it "gets an experiment exactly as the server sends it, fields the gem does not document included" do
+      key = fresh_key
+      registered = register_live_experiment(key)
+      id = registered[:id]
+
+      detail = service.get_experiment(id)
+      raw = Net::HTTP.get_response(URI("#{service.api_endpoint}/#{id}"), "X-API-Key" => LIVE_PRIVATE_KEY)
+
+      expect(raw.code).to eq("200")
+      expect(detail).to eq(JSON.parse(raw.body, symbolize_names: true))
+      expect(detail).to include(id: id, key: key, arms: registered[:arms])
+      expect(detail[:result]).to be_a(Hash)
+      expect(detail[:revisions]).to be_an(Array)
+    ensure
+      service.update_experiment(id, status: "cancelled") if id
+    end
+
+    it "raises a 404 HttpError for an unknown experiment id" do
+      expect { service.get_experiment("nosuchexperiment") }
+        .to raise_error(Coolhand::HttpError) { |e| expect(e.status).to eq(404) }
+    end
+
     it "rejects an unknown status filter with 422" do
       expect { service.list_experiments(status: "paused") }
         .to raise_error(Coolhand::HttpError) { |e| expect(e.status).to eq(422) }
@@ -249,8 +282,7 @@ RSpec.describe Coolhand, if: !LIVE_EXPERIMENTS_URL.empty? do
 
     it "registers, reads by id and key, and cancels an experiment" do
       key = fresh_key
-      registered = service.register_experiment(key: key, name: "ruby live #{key}", evaluate_at: Time.now + (7 * 86_400),
-        arms: [{ key: "control", role: "champion" }, { key: "variant", role: "challenger" }])
+      registered = register_live_experiment(key)
 
       expect(registered).to include(key: key, origin: "api", status: "running")
       id = registered[:id]
