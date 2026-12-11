@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-11
+
+### Added
+- `Coolhand.model_catalog_service` reads the public model and pricing catalog ([#254](https://github.com/Coolhand-Labs/coolhand-ruby/pull/254)). `search_models` wraps `GET /api/v2/inference_apis` (named filters, list filters, booleans, and a `predicates:` escape hatch for any Ransack predicate) and returns the bare array of Symbol-keyed rows. `get_model(slug)` returns the full record (pricing tiers, history and more). It needs no API key, but anonymous callers are limited to 1 request per minute, and a configured private `api_key` lifts the limit. See `docs/model-catalog.md`.
+- `Coolhand.optimization_service` is a read-only view of optimizations ([#266](https://github.com/Coolhand-Labs/coolhand-ruby/pull/266)): `list_optimizations` and `get_optimization(id)`, including how an optimization ended (`completion_source`, `completed_at`, `dismissed_at`). Needs the private API key and a server with Coolhand-Labs/coolhand#2573. See `docs/optimizations.md`.
+- `Coolhand.apprentice_comparison_service.get_apprentice_comparison` compares a Squishling apprentice with its Ruby implementation, from what people did with the champion's answers ([#275](https://github.com/Coolhand-Labs/coolhand-ruby/pull/275)). It returns a frozen `ApprenticeComparisonReport` (`summary`, `examples`, `pagination`) and takes `workload_id:`, `since:`, `until:`, `category:`, `answer_key:`, `page:` and `per:`. Needs the private API key. See `docs/apprentice-comparison.md`.
+- `WorkloadService#get_workload(id)` fetches one workload by hashid over `GET /api/v2/workloads/:id` ([#256](https://github.com/Coolhand-Labs/coolhand-ruby/pull/256)), so callers no longer need the MCP `get_workload` tool. A `404` covers an unknown id and another client's id.
+- Shadow tests ([#268](https://github.com/Coolhand-Labs/coolhand-ruby/pull/268)). `Coolhand.with_context` takes an optional `pair_id:` (at most 255 characters, like `experiment_key`) to tag the two calls made for one input, and `register_experiment` takes `traffic_mode: "shadow"` and `comparator:`. **Requires a Coolhand server with Coolhand-Labs/coolhand#2602 deployed**; before that, a shadow registration gets a 422 and the `pair_id` is dropped by the server. See `docs/experiments.md` and `docs/declared_workloads.md`.
+- Experiments ([#272](https://github.com/Coolhand-Labs/coolhand-ruby/pull/272)): `list_experiments(q:)` searches by key or name (blank is ignored), `get_experiment` and `get_experiment_by_key` return each arm's `live` traffic, and `search_logs(experiment_key:, experiment_arm:)` filters logs by experiment tag. **Requires a server with Coolhand-Labs/coolhand#2617.**
+- `docs/experiments.md` documents how to read an experiment's evaluated `result` (per-metric, per-arm stats) ([#273](https://github.com/Coolhand-Labs/coolhand-ruby/pull/273)), with specs that prove `list_experiments` and `get_experiment` pass the shape through unchanged. No library change.
+
+### Changed
+- `register_experiment`'s `evaluate_at:` is now optional ([#268](https://github.com/Coolhand-Labs/coolhand-ruby/pull/268)). A shadow test has no end date, so the server makes it optional there. A split test without it is still refused with a 422. Existing calls are unaffected.
+
+### Fixed
+- `Coolhand.configuration.inspect` no longer prints credentials embedded in a self-hosted `base_url` (`https://user:pass@host`), sensitive query parameters or fragments (([#252](https://github.com/Coolhand-Labs/coolhand-ruby/pull/252)), thanks @snehaapratap). It now prints the URL scrubbed the same way request URLs are. If scrubbing ever raises, `base_url` prints as `"[REDACTED]"` instead of raising inside an error handler or debugger ([#269](https://github.com/Coolhand-Labs/coolhand-ruby/pull/269)). `config.base_url` itself is unchanged, so requests still go to the configured endpoint.
+- The `Sending to:` and `LOGGING OpenAI API Call` lines Coolhand prints to stdout no longer show a `base_url` with userinfo or a `?token=` query ([#261](https://github.com/Coolhand-Labs/coolhand-ruby/pull/261)). Until now they went to host logs and log drains unless `silent` was set. The real request URL is unchanged.
+
+### Documentation
+- `docs/configuration.md` has a new "URL Redaction" section ([#264](https://github.com/Coolhand-Labs/coolhand-ruby/pull/264)): what is scrubbed from every logged URL, and the limit that path segments are logged as received, so a credential placed in the URL path is not detected. Move it to a header or a `key`/`token` query parameter, or exclude the endpoint with `exclude_api_patterns`.
+
+### Dependencies
+- `ruby/setup-ruby` bumped to 1.348.0 in CI and the publish workflow ([#267](https://github.com/Coolhand-Labs/coolhand-ruby/pull/267)).
+- The locked `addressable` (a test-only transitive dependency) bumped to 2.10.0 to clear three `bundler-audit` advisories, which had turned CI red ([#278](https://github.com/Coolhand-Labs/coolhand-ruby/pull/278)). It is not a runtime dependency of the gem.
+
+### Thanks
+- Welcome and thank you to @snehaapratap, whose first contribution to coolhand-ruby, #252, stops `Configuration#inspect` from printing credentials embedded in a self-hosted `base_url`.
+
 ## [0.14.0] - 2026-12-03
 
 ### Added
