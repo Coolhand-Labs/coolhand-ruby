@@ -21,11 +21,11 @@ module Coolhand
     def request_json(verb, url, noun, body: nil)
       raise Error, "#{noun} request failed: an API key is required" unless Coolhand.required_field?(api_key)
 
-      response = perform_write(verb, url, noun, body)
+      response, response_body = perform_write(verb, url, noun, body)
 
-      raise_http_error(response, noun) unless response.is_a?(Net::HTTPSuccess)
+      raise_http_error(response, response_body, noun) unless response.is_a?(Net::HTTPSuccess)
 
-      response.body.to_s.strip.empty? ? nil : parse_json_body(response.body, noun)
+      response_body.to_s.strip.empty? ? nil : parse_json_body(response_body, noun)
     end
 
     # `<endpoint>/by_key/<key>` for the upsert routes, which are globs: a key like "Parser#call/squish:L2"
@@ -53,7 +53,7 @@ module Coolhand
         request.body = JSON.generate(body).force_encoding("UTF-8")
       end
 
-      Coolhand.without_capture { http.request(request) }
+      capped_request(http, request)
     rescue StandardError => e
       raise Error, "#{noun} request failed: #{e.message}"
     end

@@ -39,6 +39,39 @@ RSpec.describe Coolhand::BaseInterceptor do
       sent.first.fetch(:raw_request)
     end
 
+    it "tells the log queue how many bytes of body text the job holds, for its byte budget" do
+      Coolhand.configuration.async_logging = true
+      allow(Coolhand::LogQueue).to receive(:submit)
+
+      described_class.send_complete_request_log(**base_args, request_body: "a" * 10, response_body: "é" * 5)
+      described_class.send_complete_request_log(**base_args)
+
+      expect(Coolhand::LogQueue).to have_received(:submit).with(client_unique_id: nil, bytes: 20).ordered
+      expect(Coolhand::LogQueue).to have_received(:submit)
+        .with(client_unique_id: nil, bytes: '{"input":"foo"}'.bytesize + '{"output":"bar"}'.bytesize).ordered
+    end
+
+    it "doesn't size the bodies when the job runs inline instead of being queued" do
+      allow(Coolhand::LogQueue).to receive(:submit)
+      allow(JSON).to receive(:generate).and_call_original
+
+      described_class.send_complete_request_log(**base_args)
+
+      expect(JSON).not_to have_received(:generate)
+      expect(Coolhand::LogQueue).to have_received(:submit).with(client_unique_id: nil, bytes: 0)
+    end
+
+    it "counts parsed JSON bodies, nil and unserializable bodies in the byte estimate" do
+      Coolhand.configuration.async_logging = true
+      allow(Coolhand::LogQueue).to receive(:submit)
+
+      described_class.send_complete_request_log(**base_args, request_body: [1, 2], response_body: nil)
+      described_class.send_complete_request_log(**base_args, request_body: { "n" => Float::NAN }, response_body: "{}")
+
+      expect(Coolhand::LogQueue).to have_received(:submit).with(client_unique_id: nil, bytes: 5).ordered
+      expect(Coolhand::LogQueue).to have_received(:submit).with(client_unique_id: nil, bytes: 2).ordered
+    end
+
     it "sends the full request/response payload, normalized and sanitized" do
       described_class.send_complete_request_log(**base_args, status_code: 201)
 

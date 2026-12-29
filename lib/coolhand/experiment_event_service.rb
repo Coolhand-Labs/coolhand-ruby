@@ -20,6 +20,8 @@ module Coolhand
     # The endpoint rejects registrations and endings past this many in one request.
     MAX_REGISTRATIONS_AND_ENDINGS_PER_BATCH = 50
     MAX_QUEUED_EVENTS = 10_000
+    # Each queued event can be MAX_EVENT_BYTES, so the count alone would allow over 1GB.
+    MAX_QUEUED_BYTES = 32 * 1024 * 1024
     # The server rejects any single event larger than this.
     MAX_EVENT_BYTES = 128 * 1024
     # The server refuses an ingest-key body over 10MB with a 413; stay a little under it.
@@ -125,7 +127,9 @@ module Coolhand
         LogQueue.register_at_exit
         @mutex.synchronize do
           forget_inherited_queue
-          if @queue.size >= MAX_QUEUED_EVENTS
+          # Summed rather than tracked: the queue holds at most MAX_QUEUED_EVENTS, and a running total
+          # would have to follow every way an event leaves it.
+          if @queue.size >= MAX_QUEUED_EVENTS || @queue.sum(&:bytes) + event.bytes > MAX_QUEUED_BYTES
             warn_full
             next false
           end
@@ -156,7 +160,8 @@ module Coolhand
         return if @warned_full
 
         @warned_full = true
-        Coolhand.log "⚠️ Experiment event queue is full (#{MAX_QUEUED_EVENTS}); dropping new events until it drains"
+        Coolhand.log "⚠️ Experiment event queue is full (#{MAX_QUEUED_EVENTS} events or #{MAX_QUEUED_BYTES} bytes); " \
+                     "dropping new events until it drains"
       end
 
       def submit_drain(requeue: false)
