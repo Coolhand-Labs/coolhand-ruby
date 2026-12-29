@@ -232,9 +232,9 @@ RSpec.describe Coolhand::ExperimentEventService do
       Coolhand.flush(timeout: 2)
     end
 
-    it "drops new events once the queued events' bytes reach the limit, and counts only what is still queued" do
+    it "drops new events once the queued events' bytes would pass the limit, and counts only what is queued" do
       Coolhand.configuration.silent = false
-      stub_const("#{described_class}::MAX_QUEUED_BYTES", (JSON.generate(exposure("call-0")).bytesize * 2) + 10)
+      stub_const("#{described_class}::MAX_QUEUED_BYTES", JSON.generate(exposure("call-0")).bytesize * 2)
       release = hold_worker
 
       expect { 4.times { |i| service.expose(exposure("call-#{i}")) } }

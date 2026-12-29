@@ -168,6 +168,7 @@ module Coolhand
 
     # A queued job and the bytes it was declared to hold.
     Entry = Struct.new(:job, :bytes)
+    private_constant :Entry
 
     # One bounded FIFO plus the thread that drains it.
     class Lane
