@@ -244,10 +244,10 @@ RSpec.describe Coolhand::ExperimentEventService do
       expect(posted_events.flatten.map { |event| event["call_id"] }).to eq(%w[call-0 call-1])
 
       release = hold_worker
-      2.times { |i| service.expose(exposure("again-#{i}")) }
+      2.times { |i| service.expose(exposure("call-#{i + 5}")) }
       release << true
       expect(Coolhand.flush(timeout: 2)).to be true
-      expect(posted_events.flatten.map { |event| event["call_id"] }).to eq(%w[call-0 call-1 again-0 again-1])
+      expect(posted_events.flatten.map { |event| event["call_id"] }).to eq(%w[call-0 call-1 call-5 call-6])
     end
 
     it "does not send the parent's queued events from a forked child" do
