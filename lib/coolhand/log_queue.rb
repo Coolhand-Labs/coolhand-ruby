@@ -9,7 +9,8 @@ module Coolhand
   # one send per item) that can run for minutes. Keeping them apart stops a long batch from
   # delaying — or, once the queue fills, evicting — the real-time logs.
   #
-  # Each queue is bounded (oldest job dropped when full), restarts itself in a forked child, and
+  # Each queue is bounded by job count and by the bytes its jobs hold (oldest job dropped when either
+  # is exceeded), restarts itself in a forked child, and
   # is flushed at process exit. Work runs inline instead when `config.async_logging` is false,
   # when `config.debug_mode` is on (debug output should appear in order), or when the caller is
   # already a worker thread (a queued job's own sends don't re-enter a queue).
@@ -18,6 +19,10 @@ module Coolhand
   # for that one log (not the whole queue) and learn whether its send actually succeeded.
   module LogQueue
     MAX_QUEUE_SIZE = 1000
+    # Each queued log can hold request and response bodies up to `max_captured_body_bytes` (1 MB by
+    # default), so a count alone would let a long outage queue gigabytes. Per lane; see `bytes:` on
+    # {LogQueue.submit}.
+    MAX_QUEUED_BYTES = 64 * 1024 * 1024
     DEFAULT_FLUSH_TIMEOUT = 5
 
     # Delivery state of one queued job: pending until the job returns (delivered when it returned a
@@ -161,6 +166,9 @@ module Coolhand
       end
     end
 
+    # A queued job and the bytes it was declared to hold.
+    Entry = Struct.new(:job, :bytes)
+
     # One bounded FIFO plus the thread that drains it.
     class Lane
       attr_reader :thread
@@ -170,16 +178,18 @@ module Coolhand
         @wakeup = ConditionVariable.new
         @idle = ConditionVariable.new
         @jobs = []
+        @queued_bytes = 0
         @thread = nil
         @pid = Process.pid
         @busy = false
       end
 
-      def enqueue(job)
+      def enqueue(job, bytes = 0)
         @mutex.synchronize do
           restart_after_fork
-          drop_oldest if @jobs.size >= MAX_QUEUE_SIZE
-          @jobs << job
+          drop_oldest while full_for?(bytes)
+          @jobs << Entry.new(job, bytes)
+          @queued_bytes += bytes
           ensure_worker
           @wakeup.signal
         end
@@ -203,6 +213,7 @@ module Coolhand
           thread = @thread
           abandon(@jobs)
           @jobs.clear
+          @queued_bytes = 0
           @thread = nil
           @busy = false
           @wakeup.broadcast
@@ -222,14 +233,25 @@ module Coolhand
         end
       end
 
-      def abandon(jobs)
-        jobs.each { |job| job.abandon if job.respond_to?(:abandon) }
+      def abandon(entries)
+        entries.each { |entry| entry.job.abandon if entry.job.respond_to?(:abandon) }
+      end
+
+      # The caller holds the mutex. A job too big for the byte budget on its own is still queued, once
+      # everything older has gone: its bytes are bounded by the capture limit, not by this budget.
+      def full_for?(bytes)
+        return false if @jobs.empty?
+
+        @jobs.size >= MAX_QUEUE_SIZE || @queued_bytes + bytes > MAX_QUEUED_BYTES
       end
 
       def drop_oldest
-        abandon([@jobs.shift])
+        entry = @jobs.shift
+        @queued_bytes -= entry.bytes
+        abandon([entry])
         LogQueue.record_failure
-        Coolhand.log "⚠️ Log queue full (#{MAX_QUEUE_SIZE}); dropping the oldest pending log"
+        Coolhand.log "⚠️ Log queue full (#{MAX_QUEUE_SIZE} logs or #{MAX_QUEUED_BYTES} bytes); " \
+                     "dropping the oldest pending log"
       end
 
       # A forked child inherits the queue's memory but not its worker thread.
@@ -238,6 +260,7 @@ module Coolhand
 
         @pid = Process.pid
         @jobs = []
+        @queued_bytes = 0
         @thread = nil
         @busy = false
       end
@@ -271,7 +294,9 @@ module Coolhand
           return nil unless @thread == Thread.current
 
           @busy = true
-          @jobs.shift
+          entry = @jobs.shift
+          @queued_bytes -= entry.bytes
+          entry.job
         end
       end
 
@@ -299,14 +324,15 @@ module Coolhand
       # when the block returns a non-nil value, and as failed when it returns nil or raises. `on_abandon`
       # is called if the queued job is discarded before it runs. `requeue: true` lets a job running on a
       # worker queue its continuation at the back of the lane, behind the jobs submitted meanwhile, instead
-      # of running it inline.
-      def submit(lane: :default, client_unique_id: nil, on_abandon: nil, requeue: false, &job)
+      # of running it inline. `bytes` is the size of the data the job holds (a caller that knows it passes
+      # it): the oldest queued jobs are dropped while the queue's total would pass MAX_QUEUED_BYTES.
+      def submit(lane: :default, client_unique_id: nil, on_abandon: nil, requeue: false, bytes: 0, &job)
         return yield unless async? || (requeue && worker_thread?)
 
         register_at_exit
         job = DELIVERIES.track(client_unique_id, job) if client_unique_id
         job = AbandonableJob.new(job, on_abandon) if on_abandon
-        enqueue_or_abandon(LANES.fetch(lane), job)
+        enqueue_or_abandon(LANES.fetch(lane), job, bytes)
         nil
       end
 
@@ -385,8 +411,8 @@ module Coolhand
       private
 
       # A tracked job that never reaches the queue must still settle, or waiters would hang on it.
-      def enqueue_or_abandon(lane, job)
-        lane.enqueue(job)
+      def enqueue_or_abandon(lane, job, bytes)
+        lane.enqueue(job, bytes)
       rescue StandardError
         job.abandon if job.respond_to?(:abandon)
         raise

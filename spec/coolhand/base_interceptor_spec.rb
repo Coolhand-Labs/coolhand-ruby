@@ -39,6 +39,16 @@ RSpec.describe Coolhand::BaseInterceptor do
       sent.first.fetch(:raw_request)
     end
 
+    it "tells the log queue how many bytes of body text the job holds, for its byte budget" do
+      allow(Coolhand::LogQueue).to receive(:submit)
+
+      described_class.send_complete_request_log(**base_args, request_body: "a" * 10, response_body: "é" * 5)
+      described_class.send_complete_request_log(**base_args)
+
+      expect(Coolhand::LogQueue).to have_received(:submit).with(client_unique_id: nil, bytes: 20).ordered
+      expect(Coolhand::LogQueue).to have_received(:submit).with(client_unique_id: nil, bytes: 0).ordered
+    end
+
     it "sends the full request/response payload, normalized and sanitized" do
       described_class.send_complete_request_log(**base_args, status_code: 201)
 

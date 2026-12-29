@@ -22,6 +22,16 @@ module Coolhand
     # ERROR_BODY_LIMIT caps the message; this caps the body the exception object itself carries.
     RETAINED_ERROR_BODY_LIMIT = 8_000
 
+    # How much of a response body is held in memory. The Coolhand API answers in kilobytes, so a body
+    # this large means a misconfigured or compromised `base_url` (or a proxy in front of it); the read
+    # stops and the connection closes rather than buffering without limit. Counted after decompression.
+    MAX_RESPONSE_BYTES = 50 * 1024 * 1024
+
+    # How much of a failed response's body is read: only the start is shown or retained, so the rest of
+    # the download is not worth waiting for. More than 4 * RETAINED_ERROR_BODY_LIMIT characters' worth of
+    # bytes cannot fit in the retained body, so a body cut here is always marked as truncated.
+    ERROR_BODY_READ_LIMIT = (4 * RETAINED_ERROR_BODY_LIMIT) + 1
+
     protected
 
     # `timeout` bounds the connect and the wait for the answer, each.
@@ -36,11 +46,11 @@ module Coolhand
         raise Error, "#{noun} request failed: an API key is required"
       end
 
-      response = perform_get(url, noun, timeout)
+      response, body = perform_get(url, noun, timeout)
 
-      raise_http_error(response, noun) unless response.is_a?(Net::HTTPSuccess)
+      raise_http_error(response, body, noun) unless response.is_a?(Net::HTTPSuccess)
 
-      [parse_json_body(response.body, noun), response]
+      [parse_json_body(body, noun), response]
     end
 
     # Overridden by services over public endpoints, which work anonymously and send the key only if set.
@@ -56,6 +66,7 @@ module Coolhand
 
     private
 
+    # [response, body]: the body is read here, capped, rather than left to Net::HTTP to buffer.
     def perform_get(url, noun, timeout)
       uri = url.is_a?(URI::Generic) ? url : URI.parse(url.to_s)
       http = build_http(uri, timeout)
@@ -66,10 +77,53 @@ module Coolhand
       apply_headers(request, headers)
 
       # Net::HTTP does not follow redirects, so a 3xx raises rather than replaying the API key at
-      # an unapproved host. without_capture is the same recursion guard send_request uses.
-      Coolhand.without_capture { http.request(request) }
+      # an unapproved host. capped_request has the same recursion guard send_request uses.
+      capped_request(http, request)
     rescue StandardError => e
       raise Error, "#{noun} request failed: #{e.message}"
+    end
+
+    # Sends the request and returns [response, body], reading at most MAX_RESPONSE_BYTES of a success
+    # body (raising {Coolhand::Error} past it, or when Content-Length already says so) and at most
+    # ERROR_BODY_READ_LIMIT of any other. With `discard_oversized`, a success body past the cap is
+    # dropped (the body is "") instead of raising, for a caller that must treat the response as received.
+    def capped_request(http, request, discard_oversized: false)
+      response = body = nil
+      # The block form streams the body, so the read can be abandoned. That takes a throw out of the
+      # request, not a `break` out of the read: after a `break` Net::HTTP reads the rest of the body
+      # itself. The throw unwinds through Net::HTTP, which closes the connection.
+      cut_short = catch(:coolhand_body_cut_short) do
+        Coolhand.without_capture do
+          http.request(request) do |res|
+            response = res
+            body = read_capped_body(res, discard_oversized)
+          end
+        end
+        nil
+      end
+      [response, body || cut_short]
+    end
+
+    def read_capped_body(response, discard_oversized)
+      success = response.is_a?(Net::HTTPSuccess)
+      limit = success ? MAX_RESPONSE_BYTES : ERROR_BODY_READ_LIMIT
+      abandon_oversized(discard_oversized) if success && response["Content-Length"].to_i > limit
+
+      buffer = String.new(encoding: Encoding::BINARY)
+      response.read_body do |chunk|
+        buffer << chunk
+        next if buffer.bytesize <= limit
+
+        success ? abandon_oversized(discard_oversized) : throw(:coolhand_body_cut_short, buffer.byteslice(0, limit))
+      end
+      buffer
+    end
+
+    # Never returns: it ends the read by raising, or by throwing the empty body to #capped_request.
+    def abandon_oversized(discard)
+      raise Error, "response body is larger than #{MAX_RESPONSE_BYTES} bytes" unless discard
+
+      throw :coolhand_body_cut_short, +""
     end
 
     def build_http(uri, timeout = READ_TIMEOUT)
@@ -84,11 +138,11 @@ module Coolhand
       http
     end
 
-    def raise_http_error(response, noun)
+    def raise_http_error(response, body, noun)
       raise HttpError.new(
-        "#{noun} request failed (#{response.code}): #{format_error_body(response.body)}",
+        "#{noun} request failed (#{response.code}): #{format_error_body(body)}",
         status: response.code.to_i,
-        body: retained_error_body(response.body)
+        body: retained_error_body(body)
       )
     end
 

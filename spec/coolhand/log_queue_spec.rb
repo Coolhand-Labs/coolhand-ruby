@@ -115,6 +115,66 @@ RSpec.describe Coolhand::LogQueue do
       expect(Coolhand).to have_received(:log).with(a_string_including("dropping the oldest"))
     end
 
+    describe "the byte budget" do
+      before do
+        allow(Coolhand).to receive(:log)
+        stub_const("#{described_class}::MAX_QUEUED_BYTES", 100)
+      end
+
+      # Holds the worker on a first job so what is submitted next stays queued, then runs the rest.
+      def submit_and_flush(sizes)
+        release = Queue.new
+        started = Queue.new
+        ran = []
+        described_class.submit do
+          started << true
+          release.pop
+        end
+        started.pop
+        sizes.each { |name, bytes| described_class.submit(bytes: bytes) { ran << name } }
+        release << true
+        described_class.flush(2)
+        ran
+      end
+
+      it "drops the oldest pending jobs until the new one fits" do
+        ran = submit_and_flush(a: 40, b: 40, c: 40, d: 60)
+
+        expect(ran).to eq(%i[c d])
+        expect(Coolhand).to have_received(:log).with(a_string_including("dropping the oldest")).twice
+      end
+
+      it "counts a job against the budget only while it is queued" do
+        ran = submit_and_flush(a: 90)
+        ran += submit_and_flush(b: 90)
+
+        expect(ran).to eq(%i[a b])
+        expect(Coolhand).not_to have_received(:log)
+      end
+
+      it "still queues a job larger than the whole budget, once the older ones are gone" do
+        ran = submit_and_flush(a: 10, big: 500)
+
+        expect(ran).to eq(%i[big])
+      end
+
+      it "reports the dropped log through flush and settles a tracked one as failed" do
+        release = Queue.new
+        started = Queue.new
+        described_class.submit do
+          started << true
+          release.pop
+        end
+        started.pop
+        described_class.submit(client_unique_id: "dropped", bytes: 80) { :sent }
+        described_class.submit(bytes: 80) { :newer }
+
+        expect(described_class.await_delivery("dropped", timeout: 2)).to eq(:failed)
+        release << true
+        expect(described_class.flush(2)).to be false
+      end
+    end
+
     it "runs batch-lane jobs on their own thread so a long batch doesn't block default-lane jobs" do
       release = Queue.new
       started = Queue.new

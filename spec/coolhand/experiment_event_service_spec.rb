@@ -221,7 +221,7 @@ RSpec.describe Coolhand::ExperimentEventService do
       release = hold_worker
 
       expect { 5.times { |i| service.expose(exposure("call-#{i}")) } }
-        .to output(/\A[^\n]*Experiment event queue is full \(3\)[^\n]*\n\z/).to_stdout
+        .to output(/\A[^\n]*Experiment event queue is full \(3 events or \d+ bytes\)[^\n]*\n\z/).to_stdout
       release << true
       expect(Coolhand.flush(timeout: 2)).to be false
       expect(posted_events.flatten.map { |event| event["call_id"] }).to eq(%w[call-0 call-1 call-2])
@@ -230,6 +230,24 @@ RSpec.describe Coolhand::ExperimentEventService do
       expect { 4.times { |i| service.expose(exposure("again-#{i}")) } }.to output(/queue is full/).to_stdout
       release << true
       Coolhand.flush(timeout: 2)
+    end
+
+    it "drops new events once the queued events' bytes reach the limit, and counts only what is still queued" do
+      Coolhand.configuration.silent = false
+      stub_const("#{described_class}::MAX_QUEUED_BYTES", (JSON.generate(exposure("call-0")).bytesize * 2) + 10)
+      release = hold_worker
+
+      expect { 4.times { |i| service.expose(exposure("call-#{i}")) } }
+        .to output(/\A[^\n]*Experiment event queue is full \(10000 events or \d+ bytes\)[^\n]*\n\z/).to_stdout
+      release << true
+      expect(Coolhand.flush(timeout: 2)).to be false
+      expect(posted_events.flatten.map { |event| event["call_id"] }).to eq(%w[call-0 call-1])
+
+      release = hold_worker
+      2.times { |i| service.expose(exposure("again-#{i}")) }
+      release << true
+      expect(Coolhand.flush(timeout: 2)).to be true
+      expect(posted_events.flatten.map { |event| event["call_id"] }).to eq(%w[call-0 call-1 again-0 again-1])
     end
 
     it "does not send the parent's queued events from a forked child" do

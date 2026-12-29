@@ -290,13 +290,19 @@ module Coolhand
       request_data[:declared] = declared if declared && !declared.empty?
       request_data[:client_unique_id] = client_unique_id if client_unique_id
 
-      LogQueue.submit(client_unique_id: client_unique_id) do
+      LogQueue.submit(client_unique_id: client_unique_id, bytes: body_bytes(request_body, response_body)) do
         result = Coolhand::ApiService.new.send_llm_request_log(request_data)
         Coolhand.log "📤 Sent complete request/response log for #{request_id} (duration: #{duration_ms}ms)"
         result
       end
     rescue StandardError => e
       Coolhand.log "❌ Error sending complete request log: #{e.message}"
+    end
+
+    # What the queued job holds, for LogQueue's byte budget: the captured body text, which dominates the
+    # headers and metadata. A body that is not text (a marker, nil) is small.
+    def body_bytes(*bodies)
+      bodies.sum { |body| body.is_a?(String) ? body.bytesize : 0 }
     end
 
     def parse_json(string)

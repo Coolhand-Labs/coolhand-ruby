@@ -100,10 +100,11 @@ module Coolhand
       # re-intercept this log-shipping call, generating a second log
       # request that itself gets intercepted, and so on — unbounded
       # request amplification.
-      response = Coolhand.without_capture { http.request(request) }
-      raise_http_error(response, "Coolhand API") unless response.is_a?(Net::HTTPSuccess)
+      # discard_oversized: an over-cap success body is not worth failing over, the log was stored.
+      response, body = capped_request(http, request, discard_oversized: true)
+      raise_http_error(response, body, "Coolhand API") unless response.is_a?(Net::HTTPSuccess)
 
-      parse_success_body(response.body)
+      parse_success_body(body)
     end
 
     # The server already accepted the request, so a blank, non-JSON, `null` or non-object 2xx body (a 204, say) is

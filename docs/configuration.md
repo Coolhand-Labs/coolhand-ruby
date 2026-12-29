@@ -13,6 +13,8 @@ end
 
 When `base_url` is unset the SDK defaults to `https://coolhandlabs.com/api` and behaviour is unchanged.
 
+**Response size limit:** the SDK never holds more than 50 MiB (after decompression) of a successful Coolhand API response. A larger body, or one whose `Content-Length` says so, raises `Coolhand::Error` for the read and write methods that return data (a log send, which only needs to know it was stored, still counts as delivered) and the download is cancelled. Only the first 32 KiB of an error response is read; the `Coolhand::HttpError` keeps its `status`, and its `body` is cut to 8,000 characters.
+
 **URL validation rules:**
 - Any `https://` URL — required for production use
 - `http://localhost` or `http://127.0.0.1` — accepted for local development only
@@ -77,8 +79,7 @@ end
 ```
 
 **How it behaves:**
-- The queue is bounded at 1,000 pending logs. If Coolhand is down long enough to fill it, the *oldest* pending log is dropped (with a log line) rather than blocking your app or growing memory; the next `Coolhand.flush` then returns `false`.
-- The bound is on the *number* of pending logs, not their size: each holds its captured response body in memory until sent, so a long Coolhand outage under heavy traffic with large responses can hold a lot of memory. Batch jobs use their own lane, so a long-running batch never delays or evicts per-request logs.
+- The queue is bounded at 1,000 pending logs and at 64 MiB of captured request and response body text (counted in bytes of the bodies, not of the whole log). If Coolhand is down long enough to fill it, the *oldest* pending logs are dropped (with a log line) until the new one fits, rather than blocking your app or growing memory; the next `Coolhand.flush` then returns `false`. With the default `max_captured_body_bytes` (1 MB per body) the byte bound is what applies once logs are large: about 32 logs with both bodies at the limit. Batch jobs use their own lane, so a long-running batch never delays or evicts per-request logs.
 - A forked process (Puma/Unicorn workers, Spring) starts its own worker automatically.
 - Pending logs are flushed at process exit (up to 5 seconds in total, so a batch job still running at exit may be only partly logged). In a short-lived script, or to wait explicitly, call `Coolhand.flush(timeout: 5)` — it returns `true` once everything has been sent, and `false` if the timeout elapsed first **or** a log could not be delivered (see the retry bullet below).
 - A queued log send that fails with a transient error (a connect failure or connect timeout, or HTTP 429/502/503) is retried twice with a short backoff (so during an outage each queued log can hold its lane for a few extra seconds). Failures where the log may already be stored (a read timeout, a connection reset, a 504) and other 4xx errors are not retried. A log that could not be delivered (a send that failed after retries, a queued job that raised, or a log dropped because the queue was full) makes the next `Coolhand.flush` return `false` (once; it reports failures since the previous flush). Inline sends (`async_logging = false`) are never retried.

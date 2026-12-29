@@ -189,8 +189,8 @@ Coolhand.flush # optional: pending events are also sent at process exit
 - The server answers with one result per event. Each `rejected` one is logged by its type, experiment
   key and `call_id` (exposures) or `fingerprint` (registrations and endings), with the server's errors;
   the rest of the batch is unaffected.
-- At most 10,000 events are held. Past that, new events are dropped, with one warning until the queue
-  has drained.
+- At most 10,000 events, and 32 MiB of serialized events, are held. Past either, new events are
+  dropped, with one warning until the queue has drained.
 - With `config.debug_mode`, batches are printed instead of sent.
 
 Messages go through the gem's usual logging, so `config.silent = true` hides them. The event fields are
