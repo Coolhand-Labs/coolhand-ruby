@@ -87,6 +87,8 @@ module Coolhand
     # body (raising {Coolhand::Error} past it, or when Content-Length already says so) and at most
     # ERROR_BODY_READ_LIMIT of any other. With `discard_oversized`, a success body past the cap is
     # dropped (the body is "") instead of raising, for a caller that must treat the response as received.
+    # Use the returned body, never `response.body`: the response has no body of its own, since it was
+    # read through a block.
     def capped_request(http, request, discard_oversized: false)
       response = body = nil
       # The block form streams the body, so the read can be abandoned. That takes a throw out of the

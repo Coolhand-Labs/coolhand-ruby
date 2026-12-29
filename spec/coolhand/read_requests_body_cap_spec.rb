@@ -3,6 +3,7 @@
 require "spec_helper"
 require "webmock/rspec"
 require "socket"
+require "zlib"
 
 # Responses from the Coolhand API are read into memory, so a misconfigured or compromised base_url (or a
 # proxy in front of it) must not be able to make a call buffer without limit.
@@ -53,6 +54,12 @@ RSpec.describe Coolhand::ReadRequests do
       }
     end
 
+    it "still rejects a body-less success as not JSON, as before" do
+      stub_request(:get, /llm_request_templates/).to_return(status: 204)
+
+      expect { service.search_templates }.to raise_error(Coolhand::Error, /not valid JSON/)
+    end
+
     it "does not fail an error response whose body is under the read limit" do
       stub_request(:get, /llm_request_templates/).to_return(status: 404, body: "not found")
 
@@ -68,6 +75,12 @@ RSpec.describe Coolhand::ReadRequests do
 
       expect { service.upsert(key: "k") }
         .to raise_error(Coolhand::Error, /response body is larger than 100 bytes/)
+    end
+
+    it "treats a 204 as no result" do
+      stub_request(:put, %r{/workloads/by_key/}).to_return(status: 204)
+
+      expect(service.upsert(key: "k")).to be_nil
     end
 
     it "keeps the status of an over-long error body" do
@@ -89,6 +102,12 @@ RSpec.describe Coolhand::ReadRequests do
 
     it "still counts a delivery whose success body is over the cap as delivered" do
       stub_request(:post, logs_url).to_return(status: 200, body: JSON.generate({ id: 1, pad: "x" * 200 }))
+
+      expect(send_log).to eq({})
+    end
+
+    it "counts a success whose Content-Length is over the cap as delivered too" do
+      stub_request(:post, logs_url).to_return(status: 200, body: "{}", headers: { "Content-Length" => "101" })
 
       expect(send_log).to eq({})
     end
@@ -123,6 +142,23 @@ RSpec.describe Coolhand::ReadRequests do
         socket&.close
       end
       yield server.addr[1], written
+    ensure
+      thread&.kill
+      server&.close
+    end
+
+    def serve_gzipped(text)
+      server = TCPServer.new("127.0.0.1", 0)
+      thread = Thread.new do
+        socket = server.accept
+        socket.gets("\r\n\r\n")
+        gzipped = Zlib.gzip(text)
+        head = "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: #{gzipped.bytesize}\r\n\r\n"
+        socket.write(head + gzipped)
+      ensure
+        socket&.close
+      end
+      yield server.addr[1]
     ensure
       thread&.kill
       server&.close
@@ -166,6 +202,14 @@ RSpec.describe Coolhand::ReadRequests do
         expect { Coolhand::TemplateService.new.search_templates }
           .to raise_error(Coolhand::HttpError) { |error| expect(error.status).to eq(500) }
         expect(written.pop).to be < total_offered
+      end
+    end
+
+    it "counts a compressed body by its decompressed size" do
+      serve_gzipped("a" * (2 * 1024 * 1024)) do |port|
+        Coolhand.configuration.base_url = "http://127.0.0.1:#{port}"
+
+        expect { Coolhand::TemplateService.new.search_templates }.to raise_error(Coolhand::Error, /larger than/)
       end
     end
   end

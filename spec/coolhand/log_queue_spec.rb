@@ -158,6 +158,40 @@ RSpec.describe Coolhand::LogQueue do
         expect(ran).to eq(%i[big])
       end
 
+      it "forgets the bytes of discarded jobs on reset!, so they don't count against later ones" do
+        release = Queue.new
+        described_class.submit { release.pop }
+        wait_until { described_class::LANES[:default].thread&.alive? }
+        described_class.submit(bytes: 90) { nil }
+        described_class.reset!
+        release << true
+
+        ran = submit_and_flush(a: 90)
+
+        expect(ran).to eq(%i[a])
+        expect(Coolhand).not_to have_received(:log)
+      end
+
+      it "starts a forked child with an empty byte count" do
+        release = Queue.new
+        started = Queue.new
+        described_class.submit do
+          started << true
+          release.pop
+        end
+        started.pop
+        described_class.submit(bytes: 90) { nil }
+
+        allow(Process).to receive(:pid).and_return(Process.pid + 1)
+        ran = []
+        described_class.submit(bytes: 90) { ran << :child }
+        release << true
+        described_class.flush(2)
+
+        expect(ran).to eq([:child])
+        expect(Coolhand).not_to have_received(:log)
+      end
+
       it "reports the dropped log through flush and settles a tracked one as failed" do
         release = Queue.new
         started = Queue.new
