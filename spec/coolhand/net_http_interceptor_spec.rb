@@ -53,6 +53,22 @@ RSpec.describe Coolhand::NetHttpInterceptor do
     expect(raw).not_to have_key(:model)
   end
 
+  it "sizes a JSON request and response for the log queue's byte budget" do
+    request_json = '{"prompt":"hello"}'
+    response_json = '{"msg":"hi"}'
+    stub_request(:post, "https://api.test.com/hello")
+      .to_return(status: 200, body: response_json, headers: { "Content-Type" => "application/json" })
+    Coolhand.configuration.async_logging = true
+    allow(Coolhand::LogQueue).to receive(:submit)
+
+    http = Net::HTTP.new("api.test.com", 443)
+    http.use_ssl = true
+    http.post("/hello", request_json, "Content-Type" => "application/json")
+
+    expect(Coolhand::LogQueue).to have_received(:submit)
+      .with(client_unique_id: nil, bytes: request_json.bytesize + response_json.bytesize)
+  end
+
   it "redacts credential-named fields in the data lines of a streamed (SSE) response body" do
     sse = [
       "event: message_start",

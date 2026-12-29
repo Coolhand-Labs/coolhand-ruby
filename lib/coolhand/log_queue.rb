@@ -376,6 +376,12 @@ module Coolhand
         end
       end
 
+      # Whether {submit} would queue a job now, rather than run it inline. A caller whose `bytes:` is costly
+      # to work out can skip it when this is false.
+      def async?
+        Coolhand.configuration.async_logging && !Coolhand.configuration.debug_mode && !worker_thread?
+      end
+
       # True on a queue worker, whose sends are retried and tracked rather than run in the host's path.
       def worker_thread?
         LANES.each_value.any? { |lane| lane.thread == Thread.current }
@@ -432,10 +438,6 @@ module Coolhand
 
         @failures_pid = Process.pid
         @failures = 0
-      end
-
-      def async?
-        Coolhand.configuration.async_logging && !Coolhand.configuration.debug_mode && !worker_thread?
       end
     end
   end
