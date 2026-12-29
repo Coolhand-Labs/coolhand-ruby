@@ -13,7 +13,7 @@ end
 
 When `base_url` is unset the SDK defaults to `https://coolhandlabs.com/api` and behaviour is unchanged.
 
-**Response size limit:** the SDK holds about 50 MiB (counted after decompression) at most of a successful Coolhand API response. A larger body, or one whose `Content-Length` says so, raises `Coolhand::Error` for the read and write methods that return data (a log send, which only needs to know it was stored, still counts as delivered) and the download is cancelled. Only the first 32 KiB of an error response is read; the `Coolhand::HttpError` keeps its `status`, and its `body` is cut to 8,000 characters.
+**Response size limit:** the SDK holds about 50 MiB (counted after decompression) at most of a successful Coolhand API response. A larger body, or one whose `Content-Length` says so, cancels the download and raises `Coolhand::Error` from the methods that read or return data. Log, feedback and experiment-event sends are different: the server has already stored the data by then, so they still count as delivered, and an oversized response to one of them is treated as empty. Only the first 32 KiB of an error response is read; the `Coolhand::HttpError` keeps its `status`, and its `body` is cut to 8,000 characters.
 
 **URL validation rules:**
 - Any `https://` URL — required for production use

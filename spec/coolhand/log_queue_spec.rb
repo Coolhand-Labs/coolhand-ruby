@@ -146,9 +146,9 @@ RSpec.describe Coolhand::LogQueue do
 
       it "counts a job against the budget only while it is queued" do
         ran = submit_and_flush(a: 90)
-        ran += submit_and_flush(b: 90)
+        ran += submit_and_flush(b: 30, c: 30)
 
-        expect(ran).to eq(%i[a b])
+        expect(ran).to eq(%i[a b c])
         expect(Coolhand).not_to have_received(:log)
       end
 
@@ -166,9 +166,9 @@ RSpec.describe Coolhand::LogQueue do
         described_class.reset!
         release << true
 
-        ran = submit_and_flush(a: 90)
+        ran = submit_and_flush(a: 30, b: 30)
 
-        expect(ran).to eq(%i[a])
+        expect(ran).to eq(%i[a b])
         expect(Coolhand).not_to have_received(:log)
       end
 
@@ -184,11 +184,12 @@ RSpec.describe Coolhand::LogQueue do
 
         allow(Process).to receive(:pid).and_return(Process.pid + 1)
         ran = []
-        described_class.submit(bytes: 90) { ran << :child }
+        described_class.submit(bytes: 30) { ran << :child_a }
+        described_class.submit(bytes: 30) { ran << :child_b }
         release << true
         described_class.flush(2)
 
-        expect(ran).to eq([:child])
+        expect(ran).to eq(%i[child_a child_b])
         expect(Coolhand).not_to have_received(:log)
       end
 

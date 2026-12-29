@@ -106,12 +106,6 @@ RSpec.describe Coolhand::ReadRequests do
       expect(send_log).to eq({})
     end
 
-    it "counts a success whose Content-Length is over the cap as delivered too" do
-      stub_request(:post, logs_url).to_return(status: 200, body: "{}", headers: { "Content-Length" => "101" })
-
-      expect(send_log).to eq({})
-    end
-
     it "keeps the status of an over-long error body" do
       stub_request(:post, /llm_request_log_feedbacks/).to_return(status: 500, body: "e" * 100_000)
 
@@ -128,16 +122,18 @@ RSpec.describe Coolhand::ReadRequests do
     let(:chunk) { "x" * 16_384 }
     let(:total_offered) { 64 * 1024 * 1024 }
 
-    # Serves one chunked response whose body is `total_offered` bytes, and records how many it got to
-    # write before the client hung up (or all of them, if it never did).
-    def serve(status)
+    # Serves one response whose body is `total_offered` bytes (chunked, or with a Content-Length when
+    # `declared`), and records how many it got to write before the client hung up (or all of them, if
+    # it never did).
+    def serve(status, declared: false)
       server = TCPServer.new("127.0.0.1", 0)
       written = Queue.new
       thread = Thread.new do
         socket = server.accept
         socket.gets("\r\n\r\n")
-        socket.write("HTTP/1.1 #{status}\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n")
-        written << write_until_closed(socket)
+        framing = declared ? "Content-Length: #{total_offered}" : "Transfer-Encoding: chunked"
+        socket.write("HTTP/1.1 #{status}\r\nContent-Type: application/json\r\n#{framing}\r\n\r\n")
+        written << write_until_closed(socket, declared)
       ensure
         socket&.close
       end
@@ -164,13 +160,13 @@ RSpec.describe Coolhand::ReadRequests do
       server&.close
     end
 
-    def write_until_closed(socket)
+    def write_until_closed(socket, declared)
       sent = 0
       while sent < total_offered
-        socket.write("#{chunk.bytesize.to_s(16)}\r\n#{chunk}\r\n")
+        socket.write(declared ? chunk : "#{chunk.bytesize.to_s(16)}\r\n#{chunk}\r\n")
         sent += chunk.bytesize
       end
-      socket.write("0\r\n\r\n")
+      socket.write("0\r\n\r\n") unless declared
       sent
     rescue Errno::EPIPE, Errno::ECONNRESET
       sent
@@ -191,6 +187,15 @@ RSpec.describe Coolhand::ReadRequests do
         Coolhand.configuration.base_url = "http://127.0.0.1:#{port}"
 
         expect { Coolhand::TemplateService.new.search_templates }.to raise_error(Coolhand::Error, /larger than/)
+        expect(written.pop).to be < total_offered
+      end
+    end
+
+    it "hangs up on a success body whose Content-Length is over the cap, and still counts a log send as delivered" do
+      serve("200 OK", declared: true) do |port, written|
+        Coolhand.configuration.base_url = "http://127.0.0.1:#{port}"
+
+        expect(Coolhand::ApiService.new.send_llm_request_log(method: "POST", status_code: 200)).to eq({})
         expect(written.pop).to be < total_offered
       end
     end
