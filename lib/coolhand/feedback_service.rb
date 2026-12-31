@@ -19,6 +19,9 @@ module Coolhand
     #
     # The fields may be passed as a Hash or as bare keywords (`create_feedback(client_unique_id: "x")`).
     #
+    # A non-blank String `collector` in the fields is sent unchanged; otherwise the SDK sets its own
+    # (`coolhand-ruby-<version>-manual`).
+    #
     # Feedback carrying a `client_unique_id` whose log is still queued in this process is held until
     # that log's send completes, so it can't arrive first. If that send failed, Coolhand never got the
     # log and the feedback has nothing to attach to, so it is not sent.

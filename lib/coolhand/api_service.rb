@@ -113,7 +113,7 @@ module Coolhand
       return reject_missing_key(raise_on_error) if !debug_mode? && missing_api_key?
 
       normalized = normalize_feedback_sentiment(feedback)
-      feedback_with_collector = add_collector_to_data(normalized, collection_method)
+      feedback_with_collector = add_feedback_collector(normalized, collection_method)
 
       payload = {
         llm_request_log_feedback: feedback_with_collector
@@ -240,6 +240,29 @@ module Coolhand
     rescue StandardError => e
       log "⚠️ Warning: Error sanitizing payload: #{e.message}"
       obj
+    end
+
+    # A non-blank String `collector` from the caller (under either key) is sent unchanged, because the
+    # server mints a `reference_number` only for a collector containing "wildcard". Anything else
+    # (absent, blank, non-String, invalid UTF-8) gets the SDK default. Either way the payload has
+    # exactly one `collector`, under a Symbol key.
+    def add_feedback_collector(feedback, collection_method)
+      supplied = feedback.values_at(:collector, "collector").find { |value| usable_collector?(value) }
+      data = feedback.except(:collector, "collector")
+      return data.merge(collector: supplied) if supplied
+
+      add_collector_to_data(data, collection_method)
+    end
+
+    # Judged on a UTF-8 copy, because `strip` raises on a String with invalid bytes or a UTF-16 one,
+    # and the JSON payload must be valid UTF-8. The caller's own String is what gets sent.
+    def usable_collector?(value)
+      return false unless value.is_a?(String)
+
+      text = value.encoding == Encoding::BINARY ? value.dup.force_encoding(Encoding::UTF_8) : value.encode(Encoding::UTF_8)
+      text.valid_encoding? && Coolhand.required_field?(text)
+    rescue EncodingError
+      false
     end
 
     def normalize_feedback_sentiment(feedback)

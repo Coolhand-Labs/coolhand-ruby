@@ -205,6 +205,97 @@ RSpec.describe Coolhand::FeedbackService do
             expect(feedback_data["collector"]).to eq("coolhand-ruby-#{Coolhand::VERSION}-manual")
           end)
       end
+
+      describe "caller-supplied collector" do
+        let(:default_collector) { "coolhand-ruby-#{Coolhand::VERSION}-manual" }
+
+        # The raw body, since parsing it would hide a duplicated "collector" key.
+        def sent_body
+          body = nil
+          expect(WebMock).to(have_requested(:post, "https://coolhandlabs.com/api/v2/llm_request_log_feedbacks")
+            .with { |req| body = req.body })
+          body
+        end
+
+        def sent_feedback
+          JSON.parse(sent_body)["llm_request_log_feedback"]
+        end
+
+        it "sends a symbol-keyed collector unchanged" do
+          service.create_feedback({ explanation: "x", collector: "coolhand-cli-1.2.3/wildcard" })
+
+          expect(sent_feedback["collector"]).to eq("coolhand-cli-1.2.3/wildcard")
+        end
+
+        it "sends a collector passed as a bare keyword unchanged" do
+          service.create_feedback(explanation: "x", collector: "my-app/1.0")
+
+          expect(sent_feedback["collector"]).to eq("my-app/1.0")
+        end
+
+        it "sends a string-keyed collector unchanged, once" do
+          service.create_feedback({ "explanation" => "x", "collector" => "my-app/1.0" })
+
+          expect(sent_feedback["collector"]).to eq("my-app/1.0")
+          expect(sent_body.scan('"collector"').size).to eq(1)
+        end
+
+        it "does not trim a caller collector" do
+          service.create_feedback({ explanation: "x", collector: "  my-app/1.0 " })
+
+          expect(sent_feedback["collector"]).to eq("  my-app/1.0 ")
+        end
+
+        it "sends a UTF-16 collector as the same text instead of raising" do
+          service.create_feedback({ explanation: "x", collector: "cli/wildcard".encode("UTF-16") })
+
+          expect(sent_feedback["collector"]).to eq("cli/wildcard")
+        end
+
+        it "keeps the other feedback fields" do
+          service.create_feedback({ like: true, explanation: "x", collector: "my-app/1.0" })
+
+          expect(sent_feedback).to include("sentiment" => "like", "explanation" => "x", "collector" => "my-app/1.0")
+        end
+
+        [nil, "", "   ", 42, ["my-app/1.0"], "\xff", "a\xff ", "a\xff".b].each do |blank|
+          it "falls back to the SDK collector when a symbol-keyed collector is #{blank.inspect}" do
+            service.create_feedback({ explanation: "x", collector: blank })
+
+            expect(sent_feedback["collector"]).to eq(default_collector)
+            expect(sent_body.scan('"collector"').size).to eq(1)
+          end
+
+          it "falls back to the SDK collector when a string-keyed collector is #{blank.inspect}" do
+            service.create_feedback({ "explanation" => "x", "collector" => blank })
+
+            expect(sent_feedback["collector"]).to eq(default_collector)
+            expect(sent_body.scan('"collector"').size).to eq(1)
+          end
+        end
+
+        it "uses the string-keyed collector when the symbol-keyed one is blank" do
+          service.create_feedback({ "explanation" => "x", "collector" => "my-app/1.0", :collector => " " })
+
+          expect(sent_feedback["collector"]).to eq("my-app/1.0")
+          expect(sent_body.scan('"collector"').size).to eq(1)
+        end
+
+        it "prefers the symbol-keyed collector when both are set" do
+          service.create_feedback({ "explanation" => "x", "collector" => "string-one", :collector => "symbol-one" })
+
+          expect(sent_feedback["collector"]).to eq("symbol-one")
+          expect(sent_body.scan('"collector"').size).to eq(1)
+        end
+
+        it "leaves the caller's hash untouched" do
+          input = { "explanation" => "x", "collector" => "" }
+
+          service.create_feedback(input)
+
+          expect(input).to eq({ "explanation" => "x", "collector" => "" })
+        end
+      end
     end
 
     context "when API call fails" do
