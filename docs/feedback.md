@@ -92,6 +92,7 @@ These fields identify which LLM request the feedback refers to. Use the most spe
 | `creator_unique_id` | ID of the user providing feedback (for per-user quality tracking). |
 | `creator_type` | Who submitted the feedback: `"human"`, `"agent"`, or `"unknown"`. |
 | `workload_hashid` | Associate feedback with a specific workload in the Coolhand dashboard. |
+| `collector` | Identifies what submitted the feedback (e.g. `"my-app/1.0"`). A non-blank String is sent unchanged; when omitted, blank, or not a String, the SDK sets `coolhand-ruby-<version>-manual`. |
 
 ---
 
